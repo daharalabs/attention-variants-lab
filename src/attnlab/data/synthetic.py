@@ -9,9 +9,10 @@ isolate it.
   the keys are asked again and the model must emit the bound value. A fixed-size recurrent
   state can only answer correctly while the number of pairs fits in its memory, so accuracy
   against ``n_kv_pairs`` is a direct read-out of state capacity.
-* :func:`make_passkey`, a needle-in-a-haystack prompt in the format of Landmark Attention
-  (arXiv 2305.16300; see ``knowledge_base/notes/landmark-attention.md``): a short passkey
-  sentence buried in repetitive filler at a chosen depth, followed by a question. It probes
+* :func:`make_passkey`, a needle-in-a-haystack prompt adapted from the Landmark Attention
+  passkey task (arXiv 2305.16300; see ``knowledge_base/notes/landmark-attention.md``) with
+  its instruction preamble omitted: only the filler, the needle (a short passkey sentence
+  buried in the filler at a chosen depth) and the question are used. It probes
   retrieval over a long context, and length-extension work reuses it.
 
 Neither generator touches the network. The passkey builder takes the tokenizer as an
