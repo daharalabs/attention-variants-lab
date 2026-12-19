@@ -153,7 +153,7 @@ class MHA(Mixer):
             )
         return self.W_o(out.transpose(1, 2).reshape(B, T, -1)), cache
 
-    def init_cache(self, batch: int, device: torch.device, dtype: torch.dtype) -> KVCache:
+    def init_cache(self, batch: int, device: torch.device, dtype: torch.dtype) -> Cache:
         return KVCache()
 
     def cache_bytes(self, context_len: int, dtype: torch.dtype, batch: int = 1) -> int:

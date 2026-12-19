@@ -27,6 +27,8 @@ MIXER_TEST_KWARGS: dict[str, dict[str, Any]] = {
     "deltanet": {"chunk_size": 4, "conv_size": 4},
     "gated_deltanet": {"chunk_size": 4, "conv_size": 4},
     "kda": {"chunk_size": 4, "conv_size": 4},
+    "sliding_window": {"window": 4},
+    "sliding_window_sink": {"window": 4},
 }
 
 
