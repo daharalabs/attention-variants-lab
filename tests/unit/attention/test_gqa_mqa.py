@@ -71,6 +71,8 @@ def test_gqa_equals_mha_with_repeated_kv_weights(tiny_mixer_cfg: MixerConfig):
 
 
 def test_mqa_equals_gqa_with_one_group(tiny_mixer_cfg: MixerConfig):
+    torch.manual_seed(0)
+    # ``mqa`` ignores the fixture's ``n_kv_heads=2``: it always builds one key/value head.
     one_group = dataclasses.replace(tiny_mixer_cfg, n_kv_heads=1)
     mqa = _mha(build_mixer("mqa", tiny_mixer_cfg, _positional("rope", tiny_mixer_cfg), 0))
     gqa = _mixer_with("gqa", one_group, mqa)
@@ -84,7 +86,7 @@ def test_mqa_equals_gqa_with_one_group(tiny_mixer_cfg: MixerConfig):
 @pytest.mark.parametrize("n_kv_heads", [1, 2])
 def test_gqa_matches_naive_grouped_formula(tiny_mixer_cfg: MixerConfig, n_kv_heads: int):
     # head_h = softmax(Q_h K_{g(h)}^T / sqrt(d)) V_{g(h)} with g(h) = floor(h * G / H) for G
-    # key/value heads, written without the module's grouping code and without positions
+    # key/value heads, written without the module's head-sharing code and without positions
     # (NoPE) so that only the head-sharing rule is under test.
     torch.manual_seed(0)
     cfg = dataclasses.replace(tiny_mixer_cfg, n_kv_heads=n_kv_heads)
@@ -111,13 +113,14 @@ def test_gqa_matches_naive_grouped_formula(tiny_mixer_cfg: MixerConfig, n_kv_hea
 def test_cache_bytes_scale_with_kv_heads(make_mixer: MakeMixer):
     # Tiny config: H = 4, n_kv_heads = 2, so mha : gqa : mqa hold 4 : 2 : 1 key/value heads.
     # Checked on the analytic formula and on the bytes a real prefill leaves in the cache.
+    torch.manual_seed(0)
     T, dtype = 12, torch.float32
     analytic, measured = {}, {}
     for name in ("mha", "gqa", "mqa"):
         mixer = make_mixer(name)
         analytic[name] = mixer.cache_bytes(T, dtype)
         cache = mixer.init_cache(1, torch.device("cpu"), dtype)
-        _, cache = mixer(torch.randn(1, T, 32), torch.arange(T), cache)
+        _, cache = mixer(torch.randn(1, T, mixer.cfg.d_model), torch.arange(T), cache)
         assert cache is not None
         measured[name] = cache.nbytes()
     for sizes in (analytic, measured):

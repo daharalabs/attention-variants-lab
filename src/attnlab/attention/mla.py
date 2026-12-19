@@ -12,7 +12,10 @@ Two details make this work at inference:
 * *Absorption.* A score is ``q . k = q . (W_UK c) = (W_UK^T q) . c``, so ``W_UK`` can be folded
   into the query and the keys never need rebuilding; likewise ``W_UV`` is applied once to the
   attention-weighted sum of latents instead of to every value. Decoding then attends over the
-  cached latents directly, as multi-query attention with ``d_c``-wide keys and values.
+  cached latents directly, as multi-query attention with ``(d_c + d_R)``-wide keys and
+  ``d_c``-wide values. The saving is in the cache, not in this reference's temporaries:
+  ``softmax_attention`` expands the shared head to ``H`` heads, so a fused kernel is what
+  removes that copy.
 * *Decoupled rotary key.* RoPE puts a position-dependent rotation between ``q`` and ``k``,
   which would sit between ``W_UK^T`` and the latent and stop the fold. So a small extra key
   ``k_rope`` of ``d_R`` numbers, shared by all heads and carrying the rotation, is concatenated
@@ -31,7 +34,8 @@ unrotated, the position-free MLA that hybrid models use for their global layers.
 
 Knowledge-base note: ``knowledge_base/notes/mla.md``.
 Primary source: DeepSeek-AI, "DeepSeek-V2: A Strong, Economical, and Efficient Mixture-of-Experts
-Language Model", arXiv:2405.04434 (Eqs. 9-18).
+Language Model", arXiv:2405.04434 (Eqs. 9-19, restated in Appendix C as Eqs. 37-47; the RMSNorm
+on each latent is from the model hyper-parameters, Section 3.1.2, p. 12).
 """
 
 from __future__ import annotations
@@ -57,8 +61,9 @@ class MLA(Mixer):
             (1536 = 3 * 512 in DeepSeek-V2).
         rope_dim: ``d_R``, width of the decoupled rotary key and query. Default
             ``head_dim // 2`` (64 for ``d_h = 128``); must be even.
-        absorb: decode from a cache in latent space (``True``) or by rebuilding every head's
-            keys and values (``False``); the two give the same result.
+        absorb: attend in latent space on any call that has a cache, including a multi-token
+            prefill chunk (``True``), or rebuild every head's keys and values (``False``); the
+            two give the same result.
 
     Weights, named as in the paper: ``W_DQ``/``W_UQ``/``W_QR`` (query side), ``W_DKV``/
     ``W_UK``/``W_UV`` (latent), ``W_KR`` (shared rotary key) and the output projection ``W_o``.
@@ -157,7 +162,9 @@ class MLA(Mixer):
 
         With ``q~_h = W_UK,h^T q_c,h`` the score is ``q~_h . c_j + q_r,h . k_r,j``, and the head
         output is ``W_UV,h (sum_j a_hj c_j)``. Every head reads the same ``c`` and ``k_r``, so
-        this is multi-query attention with ``d_c + d_R`` wide keys and ``d_c`` wide values.
+        this is multi-query attention with ``d_c + d_R`` wide keys and ``d_c`` wide values. The
+        saving is in the cache: ``softmax_attention`` expands the shared head to ``H`` heads, so
+        a fused kernel is what removes that copy.
         """
         H, d_h = self.cfg.n_heads, self.cfg.head_dim
         w_uk = self.W_UK.weight.view(H, d_h, -1)  # [H, d_h, d_c]

@@ -52,7 +52,7 @@ def _rope(x: Tensor, positions: Tensor, base: float = 10000.0) -> Tensor:
 
 
 def _reference_forward(mla: MLA, x: Tensor) -> Tensor:
-    """Eqs. 9-18 of DeepSeek-V2 for one full sequence, with explicit per-head loops."""
+    """Eqs. 9-19 of DeepSeek-V2 for one full sequence, with explicit per-head loops."""
     cfg = mla.cfg
     H, d_h, d_r = cfg.n_heads, cfg.head_dim, mla.rope_dim
     Bsz, Tn, _ = x.shape
@@ -192,10 +192,11 @@ def test_mla_nope_has_no_rotation(make_mixer: MakeMixer):
 
 def test_mla_rope_depends_on_relative_position_only(make_mixer: MakeMixer):
     # The same tokens at shifted absolute positions give the same output under RoPE (the score
-    # depends on m - n only) but a NoPE model ignores positions altogether.
-    mla = _mla(make_mixer("mla")).double()
+    # depends on m - n only), and a NoPE model, which ignores positions altogether, does too.
     x = _x(dtype=torch.float64)
-    with torch.no_grad():
-        a, _ = mla(x, torch.arange(T))
-        b, _ = mla(x, torch.arange(T) + 11)
-    torch.testing.assert_close(a, b, atol=1e-9, rtol=0)
+    for positional in ("rope", "nope"):
+        mla = _mla(make_mixer("mla", positional=positional)).double()
+        with torch.no_grad():
+            a, _ = mla(x, torch.arange(T))
+            b, _ = mla(x, torch.arange(T) + 11)
+        torch.testing.assert_close(a, b, atol=1e-9, rtol=0)
