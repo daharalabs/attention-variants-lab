@@ -4,7 +4,7 @@ Every date below is the arXiv API `<published>` field (v1) unless stated. Venues
 
 ## 1. "Vaswani 2018" for the Transformer is wrong
 - "Attention Is All You Need": arXiv v1 **2017-06-12**; published at **NIPS 2017** (31st Conference, Long Beach; footer of p. 1 of the PDF). There is no 2018 version of the paper; the cached PDF is v7 (2 Aug 2023), which only changes presentation.
-- Likely confusion (my guess, not verified): two Vaswani-coauthored 2018 papers that build on it (Shaw et al. relative positions, 2018-03-06; Image Transformer, 2018-02-15).
+- Likely confusion (a guess, not verified): two Vaswani-coauthored 2018 papers that build on it (Shaw et al. relative positions, 2018-03-06; Image Transformer, 2018-02-15).
 
 ## 2. Learned absolute positions are not a BERT or GPT-1 invention
 - Usually credited to BERT (2018-10-11) or GPT-1 (2018-06-11). Earlier: ConvS2S, arXiv **2017-05-08**, ICML 2017 ("we also equip our model with a sense of order by embedding the absolute position of input elements", p. 2), five weeks before the Transformer.
@@ -58,5 +58,5 @@ Every date below is the arXiv API `<published>` field (v1) unless stated. Venues
 | Transformer-XL | 2019-01-09 | ACL 2019; cited as "Dai et al., 2018" in Sparse Transformer (Table 1, p. 8) because of the 2018 submission |
 
 ## 13. Not on arXiv or no venue
-- GPT-1: not on arXiv. Date from the OpenAI page ("June 11, 2018"), which I could not cross-check against an archived copy.
-- No venue stated in the arXiv entry or the PDF for: MQA, Sparse Transformer, Longformer, Linformer. I did not search for later publications of these.
+- GPT-1: not on arXiv. Date from the OpenAI page ("June 11, 2018"), which could not be cross-checked against an archived copy.
+- No venue stated in the arXiv entry or the PDF for: MQA, Sparse Transformer, Longformer, Linformer. Later publications of these were not searched for.

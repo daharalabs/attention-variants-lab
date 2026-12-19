@@ -1,9 +1,9 @@
 # LightningLM (course "V4"): DDDG DeltaNet / sparse schedule and Memory Stream
 
-Page numbers are PDF pages of arXiv 2606.07404 v1. This is a course-internal model, but a public primary source exists (below). The course lesson calls it "LightningLM V4"; the public paper calls the family "LightningLM 0.1V". Do not confuse it with DeepSeek-V4 (`deepseek-v4-csa`).
+Page numbers are PDF pages of arXiv 2606.07404 v1. This is a course-internal model, but a public primary source exists (below). The ERA V5 Session 8 course lecture (not public) calls it "LightningLM V4"; the public paper calls the family "LightningLM 0.1V". Do not confuse it with DeepSeek-V4 (`deepseek-v4-csa`).
 
 ## Citation
-Rohan Shravan (The School of AI, Bengaluru). "Reversible Foundations: Training a 120B Sparse MoE through State-Preserving Scaling." Technical report, arXiv:2606.07404, v1 2026-06-05 (arXiv API; the PDF itself is dated June 8, 2026, a three-day difference I could not explain). Code: https://github.com/The-School-of-AI/LLM. Weights: HF `theschoolofai/LightningLM-0.1V-{2B, 5B-MoE, 9B-MoE, 120B-MoE}` (repos created 2026-05-25). The course reference is `ERA-V5-Complete-Course/session-08-modern-attention-variants/lesson.md`, sections 9, 13, 14. Venue: none.
+Rohan Shravan (The School of AI, Bengaluru). "Reversible Foundations: Training a 120B Sparse MoE through State-Preserving Scaling." Technical report, arXiv:2606.07404, v1 2026-06-05 (arXiv API; the PDF itself is dated June 8, 2026, a three-day difference that is unexplained). Code: https://github.com/The-School-of-AI/LLM. Weights: HF `theschoolofai/LightningLM-0.1V-{2B, 5B-MoE, 9B-MoE, 120B-MoE}` (repos created 2026-05-25). The course source is the ERA V5 Session 8 course lecture (not public). Venue: none.
 
 ## The problem at that moment
 Training a 100B+ sparse MoE on one 8-GPU node needs constant activation memory and cheap long-context state; a purely quadratic stack does not fit (abstract, p. 1).
@@ -22,7 +22,7 @@ Plain words: a repeating 8-layer motif `D D D G D D D G`: D = gated linear atten
 
 ## What it buys / what it costs
 Buys: a 120B MoE (118.67B stored, 5.93B active, 460 routed experts, top-12) trained on a single eight-GPU node, training loss 1.78 at 120B (abstract, p. 1).
-Costs: the authors call the paper "a systems and experience report rather than a benchmark paper" (abstract); the D:G ratio is a design choice, not an ablated optimum (the course lesson says the same); the DroPE long-context reach is "reported ... as theoretical for this model rather than measured" (p. 17).
+Costs: the authors call the paper "a systems and experience report rather than a benchmark paper" (abstract); the D:G ratio is a design choice, not an ablated optimum (the course lecture says the same); the DroPE long-context reach is "reported ... as theoretical for this model rather than measured" (p. 17).
 
 ## When I would pick it
 As a small-scale reference for an interleaved linear/sparse hybrid with a trivial cross-chunk state, not as evidence about frontier quality.

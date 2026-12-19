@@ -527,7 +527,7 @@
   launch_date: 2026-06-05
   date_source: "arXiv API <published> 2026-06-05T15:48:42Z"
   date_verified: true
-  date_note: "Course-internal model (called 'LightningLM V4' in session-08 lesson.md sections 9, 13, 14) with a public arXiv report that calls it LightningLM 0.1V. HF weights repos theschoolofai/LightningLM-0.1V-* were created 2026-05-25 (visibility then not shown). The PDF itself is dated June 8, 2026, three days after the arXiv date."
+  date_note: "Course-internal model (called 'LightningLM V4' in the ERA V5 Session 8 course lecture, not public) with a public arXiv report that calls it LightningLM 0.1V. HF weights repos theschoolofai/LightningLM-0.1V-* were created 2026-05-25 (visibility then not shown). The PDF itself is dated June 8, 2026, three days after the arXiv date."
   first_appearance_note: "Interleaves gated linear attention and learnable top-k sparse attention 6:2 per 8 layers and carries a one-vector Memory Stream across chunks."
   venue: null
   primary_url: https://arxiv.org/abs/2606.07404

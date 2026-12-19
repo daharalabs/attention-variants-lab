@@ -1,6 +1,6 @@
 # Mamba-2 and State Space Duality (SSD)
 
-Added by the KB (not on the original candidate list). Page numbers are PDF pages of arXiv v1 (2405.21060).
+Added by the KB; not in the course's required list. Page numbers are PDF pages of arXiv v1 (2405.21060).
 
 ## Citation
 Tri Dao, Albert Gu. "Transformers are SSMs: Generalized Models and Efficient Algorithms Through Structured State Space Duality." arXiv:2405.21060, v1 2024-05-31. Venue: ICML 2024 (arXiv comment "ICML 2024").
