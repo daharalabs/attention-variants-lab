@@ -78,6 +78,12 @@ class MHA(Mixer):
             raise ValueError(
                 f"n_heads={cfg.n_heads} must be a multiple of n_kv_heads={self.n_kv_heads}"
             )
+        if self.kv_heads_rule == "cfg" and self.n_kv_heads == cfg.n_heads:
+            raise ValueError(
+                f"mixer 'gqa' needs n_kv_heads < n_heads, got n_kv_heads={self.n_kv_heads} "
+                f"with n_heads={cfg.n_heads} (an unset n_kv_heads counts as n_heads): that is "
+                "full multi-head attention, so set n_kv_heads below n_heads or use 'mha'"
+            )
         self.impl = impl
         d = cfg.head_dim
         self.W_q = nn.Linear(cfg.d_model, cfg.n_heads * d, bias=False)
@@ -162,7 +168,12 @@ class StandardMHA(MHA):
 
 @register_mixer("gqa")
 class GQA(MHA):
-    """Grouped-query attention: ``H_kv = cfg.n_kv_heads``, which must divide ``n_heads``."""
+    """Grouped-query attention: ``H_kv = cfg.n_kv_heads``, which must divide ``n_heads``.
+
+    ``n_kv_heads`` must be smaller than ``n_heads``: with equal values there is no grouping
+    and the model would silently be MHA under a GQA label, so building it raises
+    ``ValueError`` (use ``"mha"`` for full heads).
+    """
 
     kv_heads_rule = "cfg"
 

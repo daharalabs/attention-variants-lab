@@ -2,7 +2,7 @@
 # Learning rate, batch size and schedule are starting values, tuned per experiment.
 # `mixer` and `positional` select the mechanism under test; everything else is held fixed.
 # Prepare the data first (scripts/prepare_fineweb_edu.py), then from the repository root:
-#   uv run python -m attnlab.train --config configs/base_30m.yaml --set model.mixer=gqa
+#   uv run python -m attnlab.train --config configs/base_30m.yaml --set model.mixer=gqa model.n_kv_heads=2
 experiment: base_30m
 run: mha_rope_seed0
 seed: 0

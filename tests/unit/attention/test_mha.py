@@ -92,10 +92,13 @@ def test_mha_with_odd_cfg_kv_heads_still_builds(tiny_mixer_cfg: MixerConfig):
     assert _mha(build_mixer("mha", odd, pos, 0)).n_kv_heads == 4
 
 
-def test_gqa_with_all_heads_equals_mha_shapes(tiny_mixer_cfg: MixerConfig):
+def test_gqa_without_grouping_is_rejected_loudly(tiny_mixer_cfg: MixerConfig):
+    # n_kv_heads == n_heads (also what an unset n_kv_heads resolves to) would silently
+    # build the same model as "mha" under a GQA label.
     full = dataclasses.replace(tiny_mixer_cfg, n_kv_heads=4)
     pos = NoPE(d_model=32, n_heads=4, head_dim=8, max_seq_len=64)
-    assert tuple(_mha(build_mixer("gqa", full, pos, 0)).W_k.weight.shape) == (32, 32)
+    with pytest.raises(ValueError, match=r"n_kv_heads.*< n_heads.*'mha'"):
+        build_mixer("gqa", full, pos, 0)
 
 
 def test_registered_names_and_classes():
