@@ -70,7 +70,8 @@ class TopK(MHA):
         self.k = k
 
     def _refine_mask(self, q: Tensor, keys: Tensor, bias: Tensor | None, mask: Tensor) -> Tensor:
-        with torch.autocast(device_type=q.device.type, enabled=False):
+        # The pick is a hard, non-differentiable choice, so no autograd graph is built for it.
+        with torch.no_grad(), torch.autocast(device_type=q.device.type, enabled=False):
             compute = torch.promote_types(q.dtype, torch.float32)
             group = q.shape[1] // keys.shape[1]
             scores = q.to(compute) @ keys.repeat_interleave(group, dim=1).to(compute).transpose(
