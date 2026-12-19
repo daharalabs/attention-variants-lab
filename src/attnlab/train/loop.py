@@ -15,6 +15,9 @@ What the results JSON records (see :mod:`attnlab.train.results`):
   loss of the update that brought the count to ``step`` (measured on that update's batches
   before the weights changed), ``lr`` is that update's learning rate and ``val_loss`` is the
   validation loss after the update.
+* Before each update the loop calls ``set_dense_warmup(update < train.indexer_warmup_steps)`` on
+  every module that defines it (DeepSeek sparse attention's indexer warm-up); validation runs
+  in whichever mode the last update used.
 * ``train_loss`` is the cross-entropy only; the auxiliary loss is optimised but not reported,
   so runs with and without one stay comparable.
 * ``train_tokens_per_s`` divides the tokens trained on by the wall time spent training,
@@ -181,6 +184,11 @@ def train(cfg: RunConfig) -> Path:
         )
         for group in optimizer.param_groups:
             group["lr"] = lr
+
+        for module in model.modules():
+            set_dense_warmup = getattr(module, "set_dense_warmup", None)
+            if callable(set_dense_warmup):
+                set_dense_warmup(update < t.indexer_warmup_steps)
 
         optimizer.zero_grad(set_to_none=True)
         ce_sum = torch.zeros((), device=device)

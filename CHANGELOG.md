@@ -103,5 +103,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shared `lambda` (re-parameterised, initialised from the layer index), per-head RMSNorm and the
   fixed `(1 - lambda_init)` output scale (Ye et al.); `MHA` gains an `_attend` hook, the single
   softmax attention by default, that the mixer overrides to combine the two maps.
+- DeepSeek sparse attention (`dsa`): a lightning indexer (ReLU-scored, shared key, detached
+  input) selects each query's top-k keys; the indexer is trained by a KL loss to the main
+  attention (`aux_loss`), with an optional dense warm-up (`TrainConfig.indexer_warmup_steps`,
+  `set_dense_warmup`) and a key-only indexer cache beside the KV cache. `MHA._refine_mask`
+  now also receives the layer input, the query positions and the cache.
 
 [Unreleased]: https://github.com/sourav-dhar/attention-variants-lab/commits/main

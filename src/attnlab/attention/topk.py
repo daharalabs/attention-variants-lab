@@ -39,6 +39,7 @@ import torch
 from torch import Tensor
 
 from attnlab.attention.base import MixerConfig
+from attnlab.attention.cache import Cache
 from attnlab.attention.mha import MHA
 from attnlab.attention.registry import register_mixer
 from attnlab.positional.base import PositionalScheme
@@ -71,7 +72,19 @@ class TopK(MHA):
         super().__init__(cfg, pos, layer_idx, **mha_kwargs)
         self.k = k
 
-    def _refine_mask(self, q: Tensor, keys: Tensor, bias: Tensor | None, mask: Tensor) -> Tensor:
+    def _refine_mask(
+        self,
+        q: Tensor,
+        keys: Tensor,
+        bias: Tensor | None,
+        mask: Tensor,
+        *,
+        x: Tensor | None = None,
+        q_pos: Tensor | None = None,
+        cache: Cache | None = None,
+    ) -> Tensor:
+        # x, q_pos and cache are for selections with parameters of their own; this one is
+        # computed from the scores alone.
         # The pick is a hard, non-differentiable choice, so no autograd graph is built for it.
         with torch.no_grad(), torch.autocast(device_type=q.device.type, enabled=False):
             compute = torch.promote_types(q.dtype, torch.float32)
