@@ -12,7 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Project scaffold: `uv`-managed `pyproject.toml`, `src/` layout package `attnlab`, and empty,
   documented subpackages for `attention`, `positional`, `models`, `data`, `train`, `eval`
   and `bench`.
-- `attnlab.utils.set_seed` for reproducible runs across Python, NumPy and PyTorch.
+- `attnlab.utils.set_seed` for reproducible runs across Python, NumPy and PyTorch (accepts
+  NumPy integers).
 - Test suite split into `unit`, `integration` and `regression` tiers, with `gpu` tests
   auto-skipped when CUDA is unavailable.
 - `Makefile` targets for setup, lint, format, typecheck, test tiers, coverage and clean.
@@ -21,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and a tag-triggered release workflow that publishes the matching changelog section.
 - Pull request template, YAML issue forms (bug report, variant proposal, experiment proposal),
   `CODEOWNERS`, Dependabot configuration and a label manifest.
-- `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md` and `.editorconfig`.
+- `CONTRIBUTING.md` (including the release procedure), `CODE_OF_CONDUCT.md` and `.editorconfig`.
+- Opt-in `cpu` extra for a CPU-only torch wheel; plain `uv sync` uses the default PyPI torch.
 
 [Unreleased]: https://github.com/sourav-dhar/attention-variants-lab/commits/main
