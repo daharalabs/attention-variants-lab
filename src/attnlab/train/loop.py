@@ -204,6 +204,8 @@ def train(cfg: RunConfig) -> Path:
             )
             clock = time.perf_counter()
         if t.checkpoint_every and completed % t.checkpoint_every == 0 and not is_last:
+            _sync(device)
+            train_seconds += time.perf_counter() - clock  # the save is not training time
             save_checkpoint(
                 ckpt_dir / f"step_{completed}.pt",
                 model=model,
@@ -211,6 +213,7 @@ def train(cfg: RunConfig) -> Path:
                 step=completed,
                 cfg=cfg,
             )
+            clock = time.perf_counter()
     _sync(device)
     train_seconds += time.perf_counter() - clock
 

@@ -14,7 +14,6 @@ knowledge_base/pdfs/
 knowledge_base/text/
 runs/
 checkpoints/
-/results/
 data/cache/
 /data/
 .tiktoken-cache/
