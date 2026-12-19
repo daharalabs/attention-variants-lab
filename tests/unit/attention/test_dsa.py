@@ -71,7 +71,11 @@ def _naive_attention_rows(mixer: DSA, x: torch.Tensor, b: int, t: int, keys: lis
         scores = torch.stack(
             [mixer.logit_scale * (q[b, h, t] * kk[b, h // group, s]).sum() / d**0.5 for s in keys]
         )
-        rows.append(torch.softmax(scores, dim=0))
+        if mixer.sink_logit is not None:  # exp(sink) joins the denominator and carries no value
+            weights = torch.softmax(torch.cat([scores, mixer.sink_logit[h : h + 1].detach()]), 0)
+            rows.append(weights[:-1])
+        else:
+            rows.append(torch.softmax(scores, dim=0))
     return torch.stack(rows)  # [H, len(keys)]
 
 
@@ -206,6 +210,27 @@ def test_dense_warmup_kl_matches_formula(make_mixer: MakeMixer, dense: bool, log
     expected = _naive_kl_loss(mixer, x, dense=dense)
     torch.testing.assert_close(mixer.aux_loss, expected, atol=1e-10, rtol=0)
     assert float(expected) > 0
+
+
+@pytest.mark.parametrize("dense", [True, False])
+def test_kl_target_includes_the_sink(make_mixer: MakeMixer, dense: bool):
+    """With a sink logit the layer's weights over the keys sum to less than one per head, so
+    ``p_t`` (head-summed, then L1-normalised) must be built from the sink-aware softmax."""
+    mixer = _dsa(make_mixer("dsa", top_k=3, sink_logit=True)).double()
+    assert mixer.sink_logit is not None
+    with torch.no_grad():
+        mixer.sink_logit.copy_(torch.linspace(-3.0, 3.0, mixer.cfg.n_heads))
+    mixer.set_dense_warmup(dense)
+    x = torch.randn(2, 9, 32, dtype=torch.float64)
+    mixer(x, torch.arange(9))
+    assert mixer.aux_loss is not None
+    with_sink = mixer.aux_loss.detach()
+    torch.testing.assert_close(with_sink, _naive_kl_loss(mixer, x, dense=dense), atol=1e-10, rtol=0)
+    with torch.no_grad():
+        mixer.sink_logit.zero_()
+    mixer(x, torch.arange(9))
+    assert mixer.aux_loss is not None
+    assert abs(float(with_sink - mixer.aux_loss.detach())) > 1e-4  # the sink moves the target
 
 
 def test_dense_warmup_attends_densely(make_mixer: MakeMixer):
