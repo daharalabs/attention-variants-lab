@@ -206,11 +206,15 @@ class MHA(Mixer):
         attention maps (differential attention) overrides it; the result is merged over its
         heads and fed to ``W_o``, so ``H_out * d_out`` must equal ``n_heads * head_dim``.
 
+        Use the softmax scale ``self.logit_scale * head_dim ** -0.5`` in every softmax map, so the
+        ``logit_scale`` option reaches an override too.
+
         Not called with a ``"bias"`` positional scheme: that path needs the attention weights
         for the scheme's value term, so such a mixer cannot override this hook.
         """
+        scale = self.logit_scale * self.cfg.head_dim**-0.5
         return softmax_attention(
-            q, keys, values, mask=mask, bias=bias, sink_logit=sink, impl=self.impl
+            q, keys, values, mask=mask, bias=bias, scale=scale, sink_logit=sink, impl=self.impl
         )
 
     def _cache_step(

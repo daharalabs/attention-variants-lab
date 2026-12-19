@@ -43,7 +43,7 @@ Sparsity, and Attention-Sink-Free", arXiv:2505.06708.
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any
 
 from attnlab.attention.base import MixerConfig
 from attnlab.attention.mha import MHA
@@ -56,7 +56,9 @@ class GatedAttention(MHA):
     """Softmax attention with the head-specific elementwise sigmoid output gate (G1).
 
     Args:
-        sink_logit, qk_norm, impl: as in :class:`~attnlab.attention.mha.MHA`.
+        **mha_kwargs: the options of :class:`~attnlab.attention.mha.MHA` (``sink_logit``,
+            ``qk_norm``, ``logit_scale``, ``impl``, and any added later), forwarded as they are;
+            ``output_gate`` is fixed on, so passing ``output_gate=False`` raises ``ValueError``.
 
     The decode cache is the ordinary KV cache; the gate adds no cached state.
     """
@@ -66,17 +68,8 @@ class GatedAttention(MHA):
         cfg: MixerConfig,
         pos: PositionalScheme,
         layer_idx: int,
-        *,
-        sink_logit: bool = False,
-        qk_norm: bool = False,
-        impl: Literal["reference", "sdpa"] = "reference",
+        **mha_kwargs: Any,
     ) -> None:
-        super().__init__(
-            cfg,
-            pos,
-            layer_idx,
-            sink_logit=sink_logit,
-            qk_norm=qk_norm,
-            impl=impl,
-            output_gate=True,
-        )
+        if mha_kwargs.setdefault("output_gate", True) is not True:
+            raise ValueError("gated_attention always has the gate; use 'gqa' for none")
+        super().__init__(cfg, pos, layer_idx, **mha_kwargs)

@@ -61,7 +61,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
-from typing import Literal
+from typing import Any
 
 import torch
 from torch import Tensor, nn
@@ -82,8 +82,10 @@ class DifferentialAttention(MHA):
     """Differential attention with ``h = n_heads // 2`` heads (``n_heads`` must be even).
 
     Args:
-        qk_norm, impl: as in :class:`~attnlab.attention.mha.MHA` (``qk_norm`` normalises each
-            width-``d`` query and key, so Q1, Q2, K1 and K2 separately).
+        **mha_kwargs: the options of :class:`~attnlab.attention.mha.MHA`, forwarded as they are
+            (``qk_norm`` normalises each width-``d`` query and key, so Q1, Q2, K1 and K2
+            separately; ``logit_scale`` scales both softmax maps; ``sink_logit`` is not
+            supported and raises ``ValueError``).
 
     Attributes:
         lambda_init: the plain ``float`` constant of this layer (read on every forward, so a
@@ -100,9 +102,7 @@ class DifferentialAttention(MHA):
         cfg: MixerConfig,
         pos: PositionalScheme,
         layer_idx: int,
-        *,
-        qk_norm: bool = False,
-        impl: Literal["reference", "sdpa"] = "reference",
+        **mha_kwargs: Any,
     ) -> None:
         if cfg.n_heads % 2 != 0:
             raise ValueError(f"differential attention needs an even n_heads, got {cfg.n_heads}")
@@ -115,7 +115,9 @@ class DifferentialAttention(MHA):
             )
         # MHA's view: every differential key/value head is a pair of width-d key/value heads.
         mha_view = dataclasses.replace(cfg, n_kv_heads=2 * cfg.n_kv_heads)
-        super().__init__(cfg=mha_view, pos=pos, layer_idx=layer_idx, qk_norm=qk_norm, impl=impl)
+        if mha_kwargs.get("sink_logit"):
+            raise ValueError("differential attention has no sink logit")
+        super().__init__(mha_view, pos, layer_idx, **mha_kwargs)
         # Note: self.n_kv_heads (set by MHA) is 2 * cfg.n_kv_heads, the count of width-d
         # key/value heads in the cache; self.n_diff_kv_heads is the count the config gave.
         self.n_diff_heads = n_diff_heads
@@ -152,7 +154,14 @@ class DifferentialAttention(MHA):
         h, h_kv = self.n_diff_heads, self.n_diff_kv_heads
         value = torch.cat([values[:, :h_kv], values[:, h_kv:]], dim=-1)  # [B, h_kv, Tk, 2d]
         # A1 V and A2 V separately; (A1 - lambda A2) V = A1 V - lambda A2 V by linearity.
-        first = softmax_attention(q[:, :h], keys[:, :h_kv], value, mask=mask, impl=self.impl)
-        second = softmax_attention(q[:, h:], keys[:, h_kv:], value, mask=mask, impl=self.impl)
+        # Both maps use MHA's scale, so logit_scale reaches them: scaling W_q by s scales Q1 and
+        # Q2 alike, hence both score matrices, exactly what the option does.
+        scale = self.logit_scale * self.cfg.head_dim**-0.5
+        first, second = (
+            softmax_attention(
+                q[:, rows], keys[:, krows], value, mask=mask, scale=scale, impl=self.impl
+            )
+            for rows, krows in ((slice(0, h), slice(0, h_kv)), (slice(h, None), slice(h_kv, None)))
+        )
         lam = self._lambda(torch.promote_types(q.dtype, torch.float32)).to(first.dtype)
         return self.head_norm(first - lam * second) * (1 - self.lambda_init)
