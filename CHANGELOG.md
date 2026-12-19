@@ -56,5 +56,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   learned scalar per head and log-spaced offset bucket, shared across layers) and Shaw relative
   positions (`shaw`, learned per-head key and value vectors per clipped offset, unique per
   layer).
+- Shared kernels for fixed-size-state attention (`attention/_recurrent.py`): gated linear
+  and delta-rule recurrences with their chunked forms (decay none, per head or per key
+  channel), tested for exact equivalence with each other and with independent naive loops,
+  including lengths that are not a multiple of the chunk and bf16 under strong decay.
 
 [Unreleased]: https://github.com/sourav-dhar/attention-variants-lab/commits/main
