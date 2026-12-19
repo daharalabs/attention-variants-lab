@@ -358,3 +358,13 @@ def test_write_uses_the_git_info_it_is_given(tmp_path: Path) -> None:
 
 def test_result_path_is_results_dir_experiment_run(tmp_path: Path) -> None:
     assert result_path(_cfg(tmp_path)) == tmp_path / "results" / "exp" / "r0.json"
+
+
+def test_mqar_accuracy_is_optional_but_typed(tmp_path: Path) -> None:
+    _, obj = _written(tmp_path)
+    validate_run_result(obj)  # absent: a text run has no recall score
+    obj["metrics"]["mqar_accuracy"] = 0.75
+    validate_run_result(obj)
+    obj["metrics"]["mqar_accuracy"] = "high"
+    with pytest.raises(ValueError, match="mqar_accuracy"):
+        validate_run_result(obj)

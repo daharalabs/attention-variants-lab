@@ -35,19 +35,45 @@ def _positive(name: str, value: int) -> None:
 
 @dataclass
 class DataConfig:
-    """Where the token shards are and how a batch is cut from them.
+    """Where a run's training batches come from and how a batch is cut.
 
     ``batch_size`` is the number of sequences per forward pass (the micro-batch when
     ``TrainConfig.grad_accum > 1``).
+
+    ``source`` is ``"shards"`` (the default: token shards in ``data_dir``, see
+    :class:`~attnlab.data.loader.TokenShardLoader`) or ``"mqar"`` (synthetic multi-query
+    associative recall, see :class:`~attnlab.data.synthetic.MQARBatches`; the run needs no
+    ``data_dir`` and ``mqar_kv_pairs`` sets the number of key-value pairs per sequence).
     """
 
-    data_dir: str
     seq_len: int
     batch_size: int
+    data_dir: str | None = None
+    source: str = "shards"
+    mqar_kv_pairs: int | None = None
 
     def __post_init__(self) -> None:
         _positive("data.seq_len", self.seq_len)
         _positive("data.batch_size", self.batch_size)
+        if self.source not in ("shards", "mqar"):
+            raise ValueError(f"data.source must be 'shards' or 'mqar', got {self.source!r}")
+        if self.source == "shards":
+            if self.data_dir is None:
+                raise ValueError("data.data_dir is required when data.source is 'shards'")
+            if self.mqar_kv_pairs is not None:
+                raise ValueError("data.mqar_kv_pairs applies only when data.source is 'mqar'")
+        else:
+            if self.data_dir is not None:
+                raise ValueError("data.data_dir must not be set when data.source is 'mqar'")
+            if self.mqar_kv_pairs is None:
+                raise ValueError("data.mqar_kv_pairs is required when data.source is 'mqar'")
+            _positive("data.mqar_kv_pairs", self.mqar_kv_pairs)
+            if self.seq_len < 4 * self.mqar_kv_pairs:
+                raise ValueError(
+                    f"data.seq_len={self.seq_len} is too short for "
+                    f"data.mqar_kv_pairs={self.mqar_kv_pairs}: need at least "
+                    f"{4 * self.mqar_kv_pairs}"
+                )
 
 
 @dataclass

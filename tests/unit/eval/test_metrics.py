@@ -10,6 +10,7 @@ import torch.nn.functional as F
 from torch import Tensor
 
 from attnlab.data.loader import TokenShardLoader
+from attnlab.data.synthetic import IGNORE_INDEX
 from attnlab.eval.metrics import loss_by_position, validation_loss
 from attnlab.models.config import ModelConfig
 from attnlab.models.decoder import DecoderLM
@@ -53,6 +54,36 @@ def test_validation_loss_matches_manual_ce() -> None:
         F.cross_entropy(model(x).logits.reshape(-1, 64), y.reshape(-1)).item() for x, y in batches
     ) / len(batches)
     assert abs(per_batch_mean - total / count) > 1e-4  # the weighting is what the test pins
+
+
+def test_validation_loss_counts_only_labelled_positions() -> None:
+    model = _tiny_model()
+    x, y = _batch(2, 6, seed=3)
+    y = y.clone()
+    keep = torch.zeros_like(y, dtype=torch.bool)
+    keep[0, 1] = keep[1, 4] = keep[1, 5] = True  # three labelled positions
+    y[~keep] = IGNORE_INDEX
+    with torch.no_grad():
+        logits = model(x).logits
+    picked = F.cross_entropy(logits[keep], y[keep], reduction="sum").item()
+    expected = picked / 3
+    got = validation_loss(model, iter([(x, y)]))
+    assert got == pytest.approx(expected, abs=1e-6)
+    assert abs(got - picked / y.numel()) > 1e-3  # dividing by every position gives another number
+    # A second batch with different label counts is weighted by labelled positions, too.
+    x2, y2 = _batch(2, 6, seed=4)
+    y2 = y2.clone()
+    y2[:, :-1] = IGNORE_INDEX  # one label per row: two in all
+    with torch.no_grad():
+        picked2 = F.cross_entropy(model(x2).logits.reshape(-1, 64), y2.reshape(-1), reduction="sum")
+    both = validation_loss(model, iter([(x, y), (x2, y2)]))
+    assert both == pytest.approx((picked + picked2.item()) / 5, abs=1e-6)
+
+
+def test_validation_loss_with_no_labels_raises() -> None:
+    x, y = _batch(2, 5, seed=1)
+    with pytest.raises(ValueError, match="no labelled"):
+        validation_loss(_tiny_model(), iter([(x, torch.full_like(y, IGNORE_INDEX))]))
 
 
 def test_validation_loss_rejects_empty_iterator() -> None:
