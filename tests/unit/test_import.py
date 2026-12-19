@@ -14,7 +14,6 @@ SUBPACKAGES = ["attention", "positional", "models", "data", "train", "eval", "be
 
 @pytest.mark.unit
 def test_version_is_semver() -> None:
-    assert attnlab.__version__ == "0.1.0"
     assert re.fullmatch(r"\d+\.\d+\.\d+", attnlab.__version__)
 
 

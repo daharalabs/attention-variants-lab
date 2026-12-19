@@ -2,13 +2,15 @@
 .PHONY: help setup lint format typecheck test test-unit test-integration test-regression cov clean
 
 UV ?= uv
+# Extra flags for `uv sync`, e.g. `make setup SYNC_ARGS="--extra cpu"` for a small CPU-only torch.
+SYNC_ARGS ?=
 RUN := $(UV) run
 
 help: ## Show this help
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
 
-setup: ## Install all dependencies (CPU-safe, no gpu/modal extras) and the git hooks
-	$(UV) sync --all-groups
+setup: ## Install all dependencies (no gpu/modal extras) and the git hooks
+	$(UV) sync --all-groups $(SYNC_ARGS)
 	$(RUN) pre-commit install
 
 lint: ## Ruff lint plus format check
@@ -23,19 +25,19 @@ typecheck: ## Static type check with mypy
 	$(RUN) mypy
 
 test: ## Run unit, integration and regression tests
-	$(RUN) pytest tests/unit tests/integration tests/regression
+	$(RUN) pytest
 
 test-unit: ## Run unit tests only
-	$(RUN) pytest tests/unit
+	$(RUN) pytest -m unit
 
 test-integration: ## Run integration tests only
-	$(RUN) pytest tests/integration
+	$(RUN) pytest -m integration
 
 test-regression: ## Run regression tests only
-	$(RUN) pytest tests/regression
+	$(RUN) pytest -m regression
 
 cov: ## Run all tests with a coverage report (also writes coverage.xml)
-	$(RUN) pytest tests/unit tests/integration tests/regression \
+	$(RUN) pytest \
 		--cov=attnlab --cov-report=term-missing --cov-report=xml
 
 clean: ## Remove caches and build artefacts
