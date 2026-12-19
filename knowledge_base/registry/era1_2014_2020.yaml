@@ -1,0 +1,738 @@
+# Era 1 (2014-2020) registry. Dates verified against the arXiv API <published> field (v1) unless date_note says otherwise.
+- slug: additive-attention
+  mechanism: Additive (Bahdanau) attention
+  family: foundation
+  arxiv_id: '1409.0473'
+  title: Neural Machine Translation by Jointly Learning to Align and Translate
+  first_author: Bahdanau
+  authors_short: Dzmitry Bahdanau, KyungHyun Cho, Yoshua Bengio
+  arxiv_v1_date: 2014-09-01
+  launch_date: 2014-09-01
+  date_source: arXiv API <published> (export.arxiv.org/api/query?id_list=1409.0473)
+  date_verified: true
+  date_note: Cached PDF is v7 (19 May 2016); v1 is 2014-09-01.
+  first_appearance_note: Graves (arXiv 1308.0850, 2013-08-04) already used a monotonic soft window over the input
+    for handwriting synthesis; Bahdanau et al. discuss it (p. 8) and note it only moves one way. This paper is the
+    first widely cited use of learned soft alignment for translation.
+  venue: ICLR 2015 (oral)
+  primary_url: https://arxiv.org/abs/1409.0473
+  pdf_cached: true
+  pdf_file: pdfs/1409.0473.pdf
+  text_file: text/1409.0473.txt
+  in_course_minimum: false
+  problem_at_the_time: A fixed-length encoder vector had to hold a whole sentence, and RNN encoder-decoder quality
+    collapsed on long sentences.
+  buys:
+  - No fixed-vector bottleneck; BLEU gap over RNNencdec grows with sentence length
+  - Differentiable soft alignment, trained end to end and inspectable
+  costs:
+  - T_x x T_y alignment evaluations (paper calls it a drawback)
+  - Still sequential RNN encoder and decoder; no parallelism over time
+  pick_when: Only as a historical or small seq2seq baseline where an RNN decoder is mandatory.
+  note_file: notes/additive-attention.md
+- slug: luong-attention
+  mechanism: 'Luong (multiplicative) attention: global, local, input feeding'
+  family: foundation
+  arxiv_id: '1508.04025'
+  title: Effective Approaches to Attention-based Neural Machine Translation
+  first_author: Luong
+  authors_short: Minh-Thang Luong, Hieu Pham, Christopher D. Manning
+  arxiv_v1_date: 2015-08-17
+  launch_date: 2015-08-17
+  date_source: arXiv API <published> (export.arxiv.org/api/query?id_list=1508.04025)
+  date_verified: true
+  date_note: ''
+  first_appearance_note: Local attention (predicted centre p_t, window D) is an early windowed attention; Xu et
+    al. 2015 (Show, Attend and Tell) supplied the soft/hard locality idea it cites (p. 4).
+  venue: EMNLP 2015
+  primary_url: https://arxiv.org/abs/1508.04025
+  pdf_cached: true
+  pdf_file: pdfs/1508.04025.pdf
+  text_file: text/1508.04025.txt
+  in_course_minimum: false
+  problem_at_the_time: Bahdanau attention was one design that always attended to all source words; scoring functions
+    and attention scope had not been compared.
+  buys:
+  - Cheap dot / general scoring (ancestor of QK^T)
+  - Local window attention caps per-step cost at O(D)
+  - Input feeding gives a measurable BLEU gain
+  costs:
+  - Unscaled dot product (later fixed by 1/sqrt(d))
+  - local-p adds a hard window that can miss long reordering; still an RNN
+  pick_when: As the cleanest recurrent baseline and first reference for a windowed attention around a predicted
+    centre.
+  note_file: notes/luong-attention.md
+- slug: scaled-dot-product-mha
+  mechanism: Scaled dot-product attention and multi-head attention (Transformer)
+  family: exact-softmax
+  arxiv_id: '1706.03762'
+  title: Attention Is All You Need
+  first_author: Vaswani
+  authors_short: Ashish Vaswani et al.
+  arxiv_v1_date: 2017-06-12
+  launch_date: 2017-06-12
+  date_source: arXiv API <published> (export.arxiv.org/api/query?id_list=1706.03762)
+  date_verified: true
+  date_note: Cached PDF is v7 (2 Aug 2023); v1 is 2017-06-12.
+  first_appearance_note: 'Dot-product scoring existed in Luong et al. (2015); scaling by 1/sqrt(d_k) and multi-head
+    projections are introduced here. The lecture phrase "Vaswani 2018" is wrong: arXiv v1 is 2017-06-12 and the
+    conference is NIPS 2017 (December 2017).'
+  venue: NeurIPS (NIPS) 2017
+  primary_url: https://arxiv.org/abs/1706.03762
+  pdf_cached: true
+  pdf_file: pdfs/1706.03762.pdf
+  text_file: text/1706.03762.txt
+  in_course_minimum: true
+  problem_at_the_time: Recurrence forced O(n) sequential steps per layer and long paths between positions; convolutions
+    needed deep stacks to connect far positions.
+  buys:
+  - Full parallelism over positions in training; O(1) path length
+  - Strong BLEU at lower training FLOPs
+  costs:
+  - O(n^2 d) time and memory per layer
+  - Order-blind without positional information
+  - KV cache grows linearly with context
+  pick_when: Default for any sequence model up to the length where n^2 dominates; the reference all variants are
+    measured against.
+  note_file: notes/scaled-dot-product-mha.md
+- slug: sinusoidal-pe
+  mechanism: Sinusoidal positional encoding
+  family: positional
+  arxiv_id: '1706.03762'
+  title: Attention Is All You Need
+  first_author: Vaswani
+  authors_short: Ashish Vaswani et al.
+  arxiv_v1_date: 2017-06-12
+  launch_date: 2017-06-12
+  date_source: arXiv API <published> (export.arxiv.org/api/query?id_list=1706.03762)
+  date_verified: true
+  date_note: Same paper as scaled-dot-product-mha; v1 2017-06-12.
+  first_appearance_note: 'Fixed trigonometric position signals are introduced here. The paper also tests learned
+    embeddings (citing ConvS2S [9]) and finds nearly identical results (Table 3 row E: PPL 4.92, BLEU 25.7 vs 25.8).'
+  venue: NeurIPS (NIPS) 2017
+  primary_url: https://arxiv.org/abs/1706.03762
+  pdf_cached: true
+  pdf_file: pdfs/1706.03762.pdf
+  text_file: text/1706.03762.txt
+  in_course_minimum: true
+  problem_at_the_time: Self-attention is permutation-invariant, so a model with no recurrence or convolution has
+    no notion of order.
+  buys:
+  - Zero parameters; defined at any position index
+  - Hypothesised linear relation PE(pos+k) = f(PE(pos)) for relative offsets
+  costs:
+  - Extrapolation to longer lengths is a hypothesis in the paper and later found weak in practice
+  - No measured accuracy edge over learned embeddings
+  pick_when: A parameter-free baseline for encoders within training length; for decoder LLMs use RoPE or ALiBi.
+  note_file: notes/sinusoidal-pe.md
+- slug: learned-abs-pos
+  mechanism: Learned absolute position embeddings (ConvS2S)
+  family: positional
+  arxiv_id: '1705.03122'
+  title: Convolutional Sequence to Sequence Learning
+  first_author: Gehring
+  authors_short: Jonas Gehring, Michael Auli, David Grangier, Denis Yarats, Yann N. Dauphin
+  arxiv_v1_date: 2017-05-08
+  launch_date: 2017-05-08
+  date_source: arXiv API <published> (export.arxiv.org/api/query?id_list=1705.03122)
+  date_verified: true
+  date_note: Dated by arXiv v1; venue verified separately on PMLR.
+  first_appearance_note: 'Not the first: End-to-End Memory Networks (arXiv 1503.08895, 2015-03-31) added a learned
+    matrix T_A(i) as "temporal encoding" to memory vectors (p. 5 of that paper). ConvS2S (2017-05-08) is the first
+    prominent use for token positions in seq2seq and predates the Transformer (2017-06-12) by five weeks; GPT-1
+    and BERT reuse the idea.'
+  venue: ICML 2017 (PMLR v70, confirmed on proceedings.mlr.press; not stated in the PDF)
+  primary_url: https://arxiv.org/abs/1705.03122
+  pdf_cached: true
+  pdf_file: pdfs/1705.03122.pdf
+  text_file: text/1705.03122.txt
+  in_course_minimum: true
+  problem_at_the_time: A fully convolutional seq2seq model has no sense of position within the sequence.
+  buys:
+  - 'Trivial to implement: one table lookup and add'
+  - Model learns whatever positional features it needs
+  costs:
+  - Hard maximum length (table size)
+  - No extrapolation, nothing relative
+  - Ablation shows only modest gain (-0.5 BLEU without positions)
+  pick_when: Short fixed-length contexts with training data covering every position (BERT-style encoders).
+  note_file: notes/learned-abs-pos.md
+- slug: shaw-relative-pos
+  mechanism: Relative position representations (Shaw et al.)
+  family: positional
+  arxiv_id: '1803.02155'
+  title: Self-Attention with Relative Position Representations
+  first_author: Shaw
+  authors_short: Peter Shaw, Jakob Uszkoreit, Ashish Vaswani
+  arxiv_v1_date: 2018-03-06
+  launch_date: 2018-03-06
+  date_source: arXiv API <published> (export.arxiv.org/api/query?id_list=1803.02155)
+  date_verified: true
+  date_note: ''
+  first_appearance_note: Relative position ideas in attention precede this paper in other forms (e.g. convolution
+    kernels are inherently relative); within Transformers this is the first. Music Transformer (arXiv 1809.04281,
+    2018-09-12) later gave a memory-efficient skewing implementation; T5 and Transformer-XL cite this paper.
+  venue: NAACL 2018
+  primary_url: https://arxiv.org/abs/1803.02155
+  pdf_cached: true
+  pdf_file: pdfs/1803.02155.pdf
+  text_file: text/1803.02155.txt
+  in_course_minimum: false
+  problem_at_the_time: Absolute position encodings added once at the input tie the model to a fixed length and do
+    not express offsets directly.
+  buys:
+  - Length-invariant relative edges, clipped at k
+  - +0.3 to +1.3 BLEU over absolute positions in base/big models
+  costs:
+  - Extra O(T^2 d_a) memory, 7% fewer steps/second
+  - Score is not a single QK^T matmul, so it is incompatible with fused kernels
+  pick_when: When length generalisation matters and per-layer position lookup is acceptable; today prefer T5 bias,
+    ALiBi or RoPE.
+  note_file: notes/shaw-relative-pos.md
+- slug: gpt1
+  mechanism: 'GPT-1: decoder-only Transformer with learned absolute positions'
+  family: foundation
+  arxiv_id: null
+  title: Improving Language Understanding by Generative Pre-Training
+  first_author: Radford
+  authors_short: Alec Radford et al.
+  arxiv_v1_date: null
+  launch_date: 2018-06-11
+  date_source: OpenAI research page "Improving language understanding with unsupervised learning" (https://openai.com/index/language-unsupervised/)
+    shows June 11, 2018; PDF itself undated
+  date_verified: true
+  date_note: 'Not on arXiv. The PDF is undated; the date is from the OpenAI research page https://openai.com/index/language-unsupervised/
+    which shows "June 11, 2018". Title of the PDF: "Improving Language Understanding by Generative Pre-Training".'
+  first_appearance_note: The decoder-only Transformer stack it uses is cited as Liu et al., "Generating Wikipedia
+    by Summarizing Long Sequences" (2018-01-30, ref. [34]); learned absolute positions go back to ConvS2S (2017)
+    and Memory Networks (2015).
+  venue: null
+  primary_url: https://cdn.openai.com/research-covers/language-unsupervised/language_understanding_paper.pdf
+  pdf_cached: true
+  pdf_file: pdfs/gpt1_language_understanding_paper.pdf
+  text_file: text/gpt1_language_understanding_paper.txt
+  in_course_minimum: true
+  problem_at_the_time: Labelled NLP data is scarce while unlabelled text is abundant; transfer relied on embeddings
+    or task-specific architectures.
+  buys:
+  - One pre-trained network transferred with minimal task heads
+  - 'Large gains: +8.9% Story Cloze, +5.7% RACE, GLUE 72.8 vs 68.9'
+  costs:
+  - Left-to-right only (no bidirectional context)
+  - 512-position learned table, no extrapolation
+  pick_when: As the reference learned-absolute-position, decoder-only baseline; modern decoders use RoPE.
+  note_file: notes/gpt1.md
+- slug: bert
+  mechanism: 'BERT: bidirectional encoder with learned absolute positions'
+  family: foundation
+  arxiv_id: '1810.04805'
+  title: 'BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding'
+  first_author: Devlin
+  authors_short: Jacob Devlin, Ming-Wei Chang, Kenton Lee, Kristina Toutanova
+  arxiv_v1_date: 2018-10-11
+  launch_date: 2018-10-11
+  date_source: arXiv API <published> (export.arxiv.org/api/query?id_list=1810.04805)
+  date_verified: true
+  date_note: Cached PDF is a later revision; v1 is 2018-10-11. Conference year (2019) differs from arXiv year (2018).
+  first_appearance_note: Input = token + segment + position embeddings (p. 4). Learned absolute positions predate
+    BERT (ConvS2S 2017-05, GPT-1 2018-06-11); the paper text I read does not itself say "learned" for positions.
+  venue: NAACL-HLT 2019 (confirmed on ACL Anthology N19-1423; arXiv has no venue field)
+  primary_url: https://arxiv.org/abs/1810.04805
+  pdf_cached: true
+  pdf_file: pdfs/1810.04805.pdf
+  text_file: text/1810.04805.txt
+  in_course_minimum: true
+  problem_at_the_time: Left-to-right pre-training (GPT-1) and shallow ELMo concatenation limit each token to one-sided
+    context.
+  buys:
+  - Deep bidirectional context at every layer
+  - GLUE 80.5, MNLI 86.7, SQuAD v1.1 F1 93.2
+  costs:
+  - '[MASK] mismatch between pre-training and fine-tuning'
+  - Only 15% of tokens supervise each pass; 512-token window; cannot generate
+  pick_when: Classification, retrieval and tagging with short inputs where bidirectional context matters.
+  note_file: notes/bert.md
+- slug: transformer-xl
+  mechanism: 'Transformer-XL: segment recurrence with relative positional attention'
+  family: recurrent-state
+  arxiv_id: '1901.02860'
+  title: 'Transformer-XL: Attentive Language Models Beyond a Fixed-Length Context'
+  first_author: Dai
+  authors_short: Zihang Dai, Zhilin Yang et al.
+  arxiv_v1_date: 2019-01-09
+  launch_date: 2019-01-09
+  date_source: arXiv API <published> (export.arxiv.org/api/query?id_list=1901.02860)
+  date_verified: true
+  date_note: Cached PDF is v3 (2 Jun 2019).
+  first_appearance_note: Sparse Transformer and other contemporaries cite it as "Dai et al., 2018" (the 2018 OpenReview
+    version); arXiv v1 is 2019-01-09. Relative positions come from Shaw et al. 2018; the sinusoid R plus global
+    u, v terms are new.
+  venue: ACL 2019
+  primary_url: https://arxiv.org/abs/1901.02860
+  pdf_cached: true
+  pdf_file: pdfs/1901.02860.pdf
+  text_file: text/1901.02860.txt
+  in_course_minimum: false
+  problem_at_the_time: Fixed-length training segments fragment context and cap dependency length; absolute positions
+    break when states are reused across segments.
+  buys:
+  - Dependency length 80% longer than RNNs and 450% longer than vanilla Transformers
+  - Up to 1,800x faster evaluation by state reuse; WikiText-103 PPL 18.3
+  costs:
+  - Memory of M states per layer
+  - Four-term score incompatible with fused attention kernels; no gradient into memory
+  pick_when: Long-document LM where a cheap rolling memory helps and kernel speed is not the constraint.
+  note_file: notes/transformer-xl.md
+- slug: sparse-transformer
+  mechanism: 'Sparse Transformer: strided and fixed factorised attention'
+  family: sparse
+  arxiv_id: '1904.10509'
+  title: Generating Long Sequences with Sparse Transformers
+  first_author: Child
+  authors_short: Rewon Child, Scott Gray, Alec Radford, Ilya Sutskever
+  arxiv_v1_date: 2019-04-23
+  launch_date: 2019-04-23
+  date_source: arXiv API <published> (export.arxiv.org/api/query?id_list=1904.10509)
+  date_verified: true
+  date_note: ''
+  first_appearance_note: Image Transformer (2018-02-15) already used block-local attention; Liu et al. (2018-01-30)
+    used local plus memory-compressed attention. This paper formalises factorised patterns and adds block-sparse
+    kernels.
+  venue: null
+  primary_url: https://arxiv.org/abs/1904.10509
+  pdf_cached: true
+  pdf_file: pdfs/1904.10509.pdf
+  text_file: text/1904.10509.txt
+  in_course_minimum: true
+  problem_at_the_time: Dense attention costs O(n^2), excluding long sequences such as raw images, audio and long
+    text.
+  buys:
+  - O(n sqrt n) attention, lengths up to 12,288 (text) and 65,536 (samples)
+  - Sparse patterns converged to lower loss than dense on CIFAR-10
+  costs:
+  - Hand-designed patterns (strided fails on text)
+  - Needs custom block-sparse kernels; KV cache not reduced
+  pick_when: When data layout is known (images, audio) and a block-sparse kernel is available.
+  note_file: notes/sparse-transformer.md
+- slug: mqa
+  mechanism: Multi-Query Attention
+  family: kv-cache
+  arxiv_id: '1911.02150'
+  title: 'Fast Transformer Decoding: One Write-Head is All You Need'
+  first_author: Shazeer
+  authors_short: Noam Shazeer
+  arxiv_v1_date: 2019-11-06
+  launch_date: 2019-11-06
+  date_source: arXiv API <published> (export.arxiv.org/api/query?id_list=1911.02150)
+  date_verified: true
+  date_note: ''
+  first_appearance_note: Predates its popularity by years (PaLM, Falcon, 2022-23). No earlier publication of single-KV-head
+    sharing found in this review.
+  venue: null
+  primary_url: https://arxiv.org/abs/1911.02150
+  pdf_cached: true
+  pdf_file: pdfs/1911.02150.pdf
+  text_file: text/1911.02150.txt
+  in_course_minimum: true
+  problem_at_the_time: Incremental decoding is limited by the memory bandwidth of reloading the large K and V tensors
+    every step.
+  buys:
+  - KV cache and decode memory traffic reduced by a factor h
+  - Decoder step time 47 ms -> 3.9 ms (TPUv2, paper setup); training speed unchanged
+  costs:
+  - Small quality loss (ln PPL 1.424 -> 1.439)
+  - One shared K/V head limits per-head specialisation
+  pick_when: Latency- or memory-bound serving; interpolate with GQA if quality matters.
+  note_file: notes/mqa.md
+- slug: t5-relative-bias
+  mechanism: T5 relative position bias (scalar logit bias, log-spaced buckets)
+  family: positional
+  arxiv_id: '1910.10683'
+  title: Exploring the Limits of Transfer Learning with a Unified Text-to-Text Transformer
+  first_author: Raffel
+  authors_short: Colin Raffel, Noam Shazeer et al.
+  arxiv_v1_date: 2019-10-23
+  launch_date: 2019-10-23
+  date_source: arXiv API <published> (export.arxiv.org/api/query?id_list=1910.10683)
+  date_verified: true
+  date_note: Cached PDF is v4 (19 Sep 2023); v1 is 2019-10-23. JMLR publication is 2020.
+  first_appearance_note: 'Simplifies Shaw et al. (2018) and Huang et al. (2018, Music Transformer): scalar per head
+    per bucket instead of vector edges; 32 buckets, log-spaced to offset 128, shared across layers.'
+  venue: JMLR 21 (2020) 1-67 (first page of the PDF)
+  primary_url: https://arxiv.org/abs/1910.10683
+  pdf_cached: true
+  pdf_file: pdfs/1910.10683.pdf
+  text_file: text/1910.10683.txt
+  in_course_minimum: false
+  problem_at_the_time: Absolute embeddings fix a maximum length; vector relative embeddings cost memory and speed.
+  buys:
+  - Tiny parameter count (H x 32)
+  - Keys stay position-free; no maximum length by construction
+  costs:
+  - Layers insensitive beyond offset 128; long range built through depth
+  - Additive bias blocks plain fused kernels; no ablation in the paper
+  pick_when: Encoder-decoder or encoder models of moderate length with bias-capable attention kernels.
+  note_file: notes/t5-relative-bias.md
+- slug: reformer
+  mechanism: 'Reformer: LSH attention, reversible layers, chunked FFN'
+  family: sparse
+  arxiv_id: '2001.04451'
+  title: 'Reformer: The Efficient Transformer'
+  first_author: Kitaev
+  authors_short: Nikita Kitaev, Lukasz Kaiser, Anselm Levskaya
+  arxiv_v1_date: 2020-01-13
+  launch_date: 2020-01-13
+  date_source: arXiv API <published> (export.arxiv.org/api/query?id_list=2001.04451)
+  date_verified: true
+  date_note: ''
+  first_appearance_note: ''
+  venue: ICLR 2020
+  primary_url: https://arxiv.org/abs/2001.04451
+  pdf_cached: true
+  pdf_file: pdfs/2001.04451.pdf
+  text_file: text/2001.04451.txt
+  in_course_minimum: false
+  problem_at_the_time: Long-sequence training is blocked by O(L^2) attention, per-layer activation storage and wide
+    feed-forward activations.
+  buys:
+  - Linear-in-L attention at fixed chunk size, tunable accuracy via hashing rounds
+  - Memory independent of layer count (reversibility)
+  costs:
+  - Shared-QK constraint and probabilistic bucket assignment
+  - Sort and gather kernels; no gain on short inputs
+  pick_when: Very long inputs where memory is the limit and a bespoke implementation is acceptable.
+  note_file: notes/reformer.md
+- slug: longformer
+  mechanism: 'Longformer: sliding window plus global tokens'
+  family: sparse
+  arxiv_id: '2004.05150'
+  title: 'Longformer: The Long-Document Transformer'
+  first_author: Beltagy
+  authors_short: Iz Beltagy, Matthew E. Peters, Arman Cohan
+  arxiv_v1_date: 2020-04-10
+  launch_date: 2020-04-10
+  date_source: arXiv API <published> (export.arxiv.org/api/query?id_list=2004.05150)
+  date_verified: true
+  date_note: Cached PDF is v2 (2 Dec 2020); v1 is 2020-04-10.
+  first_appearance_note: 'Local windowed attention predates it: Luong et al. local-p (2015-08-17), Image Transformer
+    (2018-02-15), Adaptive Span (2019-05-19, per-head learned window), Sparse Transformer fixed patterns (2019-04-23).
+    The global-token idea appeared contemporaneously in ETC (arXiv 2004.08483, 2020-04-17, EMNLP 2020), a week after
+    Longformer v1.'
+  venue: null
+  primary_url: https://arxiv.org/abs/2004.05150
+  pdf_cached: true
+  pdf_file: pdfs/2004.05150.pdf
+  text_file: text/2004.05150.txt
+  in_course_minimum: true
+  problem_at_the_time: BERT-style models are capped near 512 tokens by O(n^2) attention; truncation and chunking
+    lose information.
+  buys:
+  - O(n w) attention; drop-in for pretrained models
+  - SOTA WikiHop 81.9 and TriviaQA 77.3 F1 at submission (large)
+  costs:
+  - Global tokens hand-picked per task
+  - Needs a banded-matmul kernel; staged training needed
+  pick_when: Long-document encoders or LMs where most dependencies are local and a few anchors need global reach.
+  note_file: notes/longformer.md
+- slug: linformer
+  mechanism: 'Linformer: low-rank projection of keys and values'
+  family: linear
+  arxiv_id: '2006.04768'
+  title: 'Linformer: Self-Attention with Linear Complexity'
+  first_author: Wang
+  authors_short: Sinong Wang, Belinda Z. Li, Madian Khabsa, Han Fang, Hao Ma
+  arxiv_v1_date: 2020-06-08
+  launch_date: 2020-06-08
+  date_source: arXiv API <published> (export.arxiv.org/api/query?id_list=2006.04768)
+  date_verified: true
+  date_note: ''
+  first_appearance_note: ''
+  venue: null
+  primary_url: https://arxiv.org/abs/2006.04768
+  pdf_cached: true
+  pdf_file: pdfs/2006.04768.pdf
+  text_file: text/2006.04768.txt
+  in_course_minimum: false
+  problem_at_the_time: O(n^2) attention; distillation, sparsity and LSH each lost quality or only helped at extreme
+    length.
+  buys:
+  - O(nk) time and memory; roughly flat speed with n
+  - On par with RoBERTa-base at k=128 (n=512) after fine-tuning
+  costs:
+  - E and F fix the sequence length n
+  - Causal use not addressed; low-rank assumption measured only on pretrained encoders
+  pick_when: Fixed-length bidirectional encoders with large constant n.
+  note_file: notes/linformer.md
+- slug: linear-attention
+  mechanism: Linear attention ("Transformers are RNNs")
+  family: linear
+  arxiv_id: '2006.16236'
+  title: 'Transformers are RNNs: Fast Autoregressive Transformers with Linear Attention'
+  first_author: Katharopoulos
+  authors_short: Angelos Katharopoulos, Apoorv Vyas, Nikolaos Pappas, Francois Fleuret
+  arxiv_v1_date: 2020-06-29
+  launch_date: 2020-06-29
+  date_source: arXiv API <published> (export.arxiv.org/api/query?id_list=2006.16236)
+  date_verified: true
+  date_note: ''
+  first_appearance_note: Formally equivalent to the Fast Weight Programmers of Schmidhuber (1991, 1992, 1993), as
+    shown by Schlag et al. (arXiv 2102.11174, p. 1); Ba et al. (arXiv 1610.06258, 2016-10-20) used outer-product
+    fast weights to "attend to the recent past". The kernel view is credited to Tsai et al. 2019 (cited p. 3). The
+    2020 contribution is the causal RNN form, cumulative-sum gradients and the elu+1 feature map.
+  venue: ICML 2020
+  primary_url: https://arxiv.org/abs/2006.16236
+  pdf_cached: true
+  pdf_file: pdfs/2006.16236.pdf
+  text_file: text/2006.16236.txt
+  in_course_minimum: true
+  problem_at_the_time: Softmax attention is O(N^2) and autoregressive decoding costs grow with context length.
+  buys:
+  - O(N) training and O(1) per-token decode state
+  - 317x (MNIST) and 4,462x (CIFAR-10) faster image generation
+  costs:
+  - elu+1 weaker than softmax (ASR PER 8.08 vs 5.12)
+  - Finite state limits exact recall (later fixed by delta rule)
+  pick_when: Constant-memory decode where tasks are not retrieval-heavy; use delta/gated variants for recall.
+  note_file: notes/linear-attention.md
+- slug: bigbird
+  mechanism: 'BigBird: random + window + global attention'
+  family: sparse
+  arxiv_id: '2007.14062'
+  title: 'Big Bird: Transformers for Longer Sequences'
+  first_author: Zaheer
+  authors_short: Manzil Zaheer et al.
+  arxiv_v1_date: 2020-07-28
+  launch_date: 2020-07-28
+  date_source: arXiv API <published> (export.arxiv.org/api/query?id_list=2007.14062)
+  date_verified: true
+  date_note: Cached PDF is v2 (8 Jan 2021); v1 is 2020-07-28.
+  first_appearance_note: Builds on ETC (arXiv 2004.08483, 2020-04-17) global tokens and Longformer (2020-04-10);
+    adds random attention and proofs (universal approximation, Turing completeness).
+  venue: NeurIPS 2020
+  primary_url: https://arxiv.org/abs/2007.14062
+  pdf_cached: true
+  pdf_file: pdfs/2007.14062.pdf
+  text_file: text/2007.14062.txt
+  in_course_minimum: false
+  problem_at_the_time: Full attention caps BERT-like models near 512 tokens; sparse alternatives lacked theory.
+  buys:
+  - O(n) attention proved a universal approximator and (encoder-decoder) Turing complete
+  - TriviaQA full 84.5, WikiHop 82.3 (test, BigBird-ETC)
+  costs:
+  - 'No free lunch: furthest-vector task needs ~n layers under OVC'
+  - Random gather is awkward on accelerators; more hyperparameters
+  pick_when: Long-document encoders where coverage guarantees and a blockified kernel are available.
+  note_file: notes/bigbird.md
+- slug: performer
+  mechanism: 'Performer: FAVOR+ positive orthogonal random features'
+  family: kernel
+  arxiv_id: '2009.14794'
+  title: Rethinking Attention with Performers
+  first_author: Choromanski
+  authors_short: Krzysztof Choromanski et al.
+  arxiv_v1_date: 2020-09-30
+  launch_date: 2020-09-30
+  date_source: arXiv API <published> (export.arxiv.org/api/query?id_list=2009.14794)
+  date_verified: true
+  date_note: arXiv year 2020, conference year 2021.
+  first_appearance_note: Extends linear attention (2020-06-29) from an ad-hoc feature map to an unbiased estimator
+    of the softmax kernel; random Fourier features are due to Rahimi and Recht (2007), cited p. 3.
+  venue: ICLR 2021 (oral)
+  primary_url: https://arxiv.org/abs/2009.14794
+  pdf_cached: true
+  pdf_file: pdfs/2009.14794.pdf
+  text_file: text/2009.14794.txt
+  in_course_minimum: false
+  problem_at_the_time: Linear attention changed the function and Linformer fixed n; no linear method estimated softmax
+    attention unbiasedly.
+  buys:
+  - Unbiased softmax-kernel estimate in O(L r d)
+  - Backwards compatible with pretrained Transformers after small fine-tune
+  costs:
+  - Needs positive features and periodic redrawing
+  - Error compounds across layers; more hyperparameters (m, orthogonality, redraw)
+  pick_when: Very long sequences where reusing softmax weights matters (proteins, images).
+  note_file: notes/performer.md
+- slug: image-transformer
+  mechanism: 'Image Transformer: block-local self-attention'
+  family: sparse
+  arxiv_id: '1802.05751'
+  title: Image Transformer
+  first_author: Parmar
+  authors_short: Niki Parmar, Ashish Vaswani et al.
+  arxiv_v1_date: 2018-02-15
+  launch_date: 2018-02-15
+  date_source: arXiv API <published> (export.arxiv.org/api/query?id_list=1802.05751)
+  date_verified: true
+  date_note: ''
+  first_appearance_note: Block-local attention for images; related earlier local attention in Luong et al. (2015)
+    and local blocks of 256 in Liu et al. (2018-01-30).
+  venue: ICML 2018 (PMLR 80)
+  primary_url: https://arxiv.org/abs/1802.05751
+  pdf_cached: true
+  pdf_file: pdfs/1802.05751.pdf
+  text_file: text/1802.05751.txt
+  in_course_minimum: false
+  added_by_kb: true
+  problem_at_the_time: Global attention over 3072 pixel positions was impractical, and PixelCNN receptive fields
+    were small.
+  buys:
+  - Linear cost in image size for fixed memory block
+  - ImageNet 64x64 NLL 3.83 -> 3.77 bits/dim
+  costs:
+  - Hand-chosen locality; 1D layout biased to left context
+  - Image-specific evaluation
+  pick_when: Grid-structured data where block-local receptive fields are natural.
+  note_file: notes/image-transformer.md
+- slug: routing-transformer
+  mechanism: 'Routing Transformer: content-based sparse attention via online k-means'
+  family: sparse
+  arxiv_id: '2003.05997'
+  title: Efficient Content-Based Sparse Attention with Routing Transformers
+  first_author: Roy
+  authors_short: Aurko Roy, Mohammad Saffar, Ashish Vaswani, David Grangier
+  arxiv_v1_date: 2020-03-12
+  launch_date: 2020-03-12
+  date_source: arXiv API <published> (export.arxiv.org/api/query?id_list=2003.05997)
+  date_verified: true
+  date_note: arXiv v1 2020-03-12; arXiv comment says TACL 2020 but the journal volume is 2021.
+  first_appearance_note: 'Contemporaneous with Reformer (2020-01-13): learned spherical k-means instead of random-hyperplane
+    LSH.'
+  venue: TACL vol. 9 (2021) (ACL Anthology 2021.tacl-1.4; arXiv comment says "TACL 2020")
+  primary_url: https://arxiv.org/abs/2003.05997
+  pdf_cached: true
+  pdf_file: pdfs/2003.05997.pdf
+  text_file: text/2003.05997.txt
+  in_course_minimum: false
+  added_by_kb: true
+  problem_at_the_time: Fixed sparsity patterns are content-blind; entmax sparsity needs the dense matrix first.
+  buys:
+  - O(n^1.5 d) content-based sparsity without densifying
+  - Wikitext-103 PPL 15.8 vs 18.3 (Transformer-XL)
+  costs:
+  - Online centroid learning and balanced top-k are approximate
+  - Irregular gather/sort kernels; local attention is a strong baseline
+  pick_when: Long-context generative models with semantically clustered context.
+  note_file: notes/routing-transformer.md
+- slug: adaptive-span
+  mechanism: Adaptive Attention Span (learned per-head window)
+  family: sparse
+  arxiv_id: '1905.07799'
+  title: Adaptive Attention Span in Transformers
+  first_author: Sukhbaatar
+  authors_short: Sainbayar Sukhbaatar, Edouard Grave, Piotr Bojanowski, Armand Joulin
+  arxiv_v1_date: 2019-05-19
+  launch_date: 2019-05-19
+  date_source: arXiv API <published> (export.arxiv.org/api/query?id_list=1905.07799)
+  date_verified: true
+  date_note: ''
+  first_appearance_note: Learned, per-head version of a sliding window; precursor of per-layer window sizes in Longformer.
+  venue: ACL 2019
+  primary_url: https://arxiv.org/abs/1905.07799
+  pdf_cached: true
+  pdf_file: pdfs/1905.07799.pdf
+  text_file: text/1905.07799.txt
+  in_course_minimum: false
+  added_by_kb: true
+  problem_at_the_time: All heads share one maximum span S and cost scales with it, though heads need very different
+    spans.
+  buys:
+  - Spans to 8192 at near-constant FLOPs (up to 70% FLOP reduction)
+  - text8 1.07 / enwik8 0.98 bpc at publication
+  costs:
+  - Span regulariser and soft ramp to tune
+  - Layer max span sets memory; character-level evidence only
+  pick_when: When a learned per-head sliding window is wanted instead of a hand-set one.
+  note_file: notes/adaptive-span.md
+- slug: memory-compressed-attention
+  mechanism: Memory-compressed attention and decoder-only Transformer
+  family: kv-cache
+  arxiv_id: '1801.10198'
+  title: Generating Wikipedia by Summarizing Long Sequences
+  first_author: Liu
+  authors_short: Peter J. Liu, Mohammad Saleh et al.
+  arxiv_v1_date: 2018-01-30
+  launch_date: 2018-01-30
+  date_source: arXiv API <published> (export.arxiv.org/api/query?id_list=1801.10198)
+  date_verified: true
+  date_note: ''
+  first_appearance_note: Introduces the decoder-only Transformer for transduction (cited by GPT-1 as its decoder,
+    ref. [34]) and an early key/value compression by strided convolution.
+  venue: ICLR 2018
+  primary_url: https://arxiv.org/abs/1801.10198
+  pdf_cached: true
+  pdf_file: pdfs/1801.10198.pdf
+  text_file: text/1801.10198.txt
+  in_course_minimum: false
+  added_by_kb: true
+  problem_at_the_time: Encoder-decoder Transformers ran out of memory and stopped improving beyond L ~ 500-1000
+    on long multi-document inputs.
+  buys:
+  - 3x longer sequences; trained to L = 11,000
+  - Decoder-only halves parameters and supervises input tokens too
+  costs:
+  - Lossy conv compression of K and V
+  - Hand-crafted alternating local/global layers; task-specific evidence
+  pick_when: When memory dominates and a coarse global view of context is adequate.
+  note_file: notes/memory-compressed-attention.md
+- slug: show-attend-tell
+  mechanism: Soft and hard visual attention (Show, Attend and Tell)
+  family: foundation
+  arxiv_id: '1502.03044'
+  title: 'Show, Attend and Tell: Neural Image Caption Generation with Visual Attention'
+  first_author: Xu
+  authors_short: Kelvin Xu et al.
+  arxiv_v1_date: 2015-02-10
+  launch_date: 2015-02-10
+  date_source: arXiv API <published> (export.arxiv.org/api/query?id_list=1502.03044)
+  date_verified: true
+  date_note: ''
+  first_appearance_note: Applies Bahdanau-style soft attention (2014-09-01) to images; introduces the soft/hard
+    comparison and doubly stochastic regularisation.
+  venue: ICML 2015 (PMLR v37, confirmed on proceedings.mlr.press)
+  primary_url: https://arxiv.org/abs/1502.03044
+  pdf_cached: true
+  pdf_file: pdfs/1502.03044.pdf
+  text_file: text/1502.03044.txt
+  in_course_minimum: false
+  added_by_kb: true
+  problem_at_the_time: Image captioners compressed the whole image into one vector, so words could not look at different
+    regions.
+  buys:
+  - Interpretable per-word alignment maps
+  - Soft attention trainable by plain backprop
+  costs:
+  - Hard attention needs REINFORCE-style variance reduction
+  - Task-specific coverage penalty
+  pick_when: As the historical soft vs hard attention reference.
+  note_file: notes/show-attend-tell.md
+- slug: fast-weights
+  mechanism: 'Fast weights: outer-product memory as attention to the recent past'
+  family: recurrent-state
+  arxiv_id: '1610.06258'
+  title: Using Fast Weights to Attend to the Recent Past
+  first_author: Ba
+  authors_short: Jimmy Ba, Geoffrey Hinton et al.
+  arxiv_v1_date: 2016-10-20
+  launch_date: 2016-10-20
+  date_source: arXiv API <published> (export.arxiv.org/api/query?id_list=1610.06258)
+  date_verified: true
+  date_note: ''
+  first_appearance_note: Cites Hinton and Plaut (1987) and Schmidhuber (1993) as earlier fast-weight proposals not
+    implemented as end-to-end recursion; Schlag et al. 2021 trace linear attention to Schmidhuber 1991-92.
+  venue: NeurIPS 2016 (proceedings.neurips.cc/paper/2016)
+  primary_url: https://arxiv.org/abs/1610.06258
+  pdf_cached: true
+  pdf_file: pdfs/1610.06258.pdf
+  text_file: text/1610.06258.txt
+  in_course_minimum: false
+  added_by_kb: true
+  problem_at_the_time: RNN temporary memory is O(H) in activations; explicit memories need read/write controllers.
+  buys:
+  - O(H^2) fast memory without read/write control
+  - Beats LSTM at equal hidden size on associative retrieval
+  costs:
+  - Fixed exponential decay; no selective forgetting
+  - Small-scale evidence only
+  pick_when: As the conceptual ancestor of linear attention and DeltaNet-style matrix-state recurrences.
+  note_file: notes/fast-weights.md
