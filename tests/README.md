@@ -41,7 +41,9 @@ and only in a commit that explains why the numbers moved.
 over the positional registry through `positional_name`, and checks shapes, causality,
 prefill-then-decode equivalence and bf16 for each scheme inside a small model. A scheme opts in
 by adding an entry to `POSITIONAL_TEST_KWARGS` in `_kwargs.py`;
-`test_every_positional_has_test_kwargs` fails until it does.
+`test_every_positional_has_test_kwargs` fails until it does. A scheme whose cached decode
+differs from the full forward by design (dynamic NTK) sets `exact_cached_decode = False`; the
+contract skips its decode check and the scheme's own tests document the difference.
 
 The whole suite should stay under 3 minutes per Python version on CPU. CI prints the 15
 slowest tests (`--durations=15`).

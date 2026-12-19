@@ -46,6 +46,11 @@ POSITIONAL_TEST_KWARGS: dict[str, dict[str, Any]] = {
     "alibi": {},
     "t5": {},
     "shaw": {"max_relative": 4},  # T = 13 exceeds the clip, so the shared outer vector is used
+    "rope_pi": {"scale": 2.0, "original_len": 16},
+    "rope_ntk": {"scale": 2.0, "original_len": 16},
+    # original_len >= T = 13, so the contract's decode check is meaningful where it runs
+    "rope_dynamic_ntk": {"scale": 2.0, "original_len": 16},
+    "rope_yarn": {"scale": 4.0, "original_len": 8},
 }
 
 
