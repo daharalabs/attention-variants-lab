@@ -160,3 +160,15 @@ def test_table_overrides_n_layers_without_touching_the_config() -> None:
     assert row["kv_layers"] + row["state_layers"] == 8
     assert cfg.n_layers == 6
     assert dataclasses.replace(cfg, n_layers=8).n_layers == 8
+
+
+def test_dddgdddg_prefill_then_decode_matches_full_forward() -> None:
+    # Mixed cache kinds (state + KV) must stay consistent across a prefill and single-token steps.
+    torch.manual_seed(0)
+    model = DecoderLM(_tiny()).double()
+    idx = torch.randint(0, 64, (2, 13))
+    full = model(idx).logits
+    caches = model.init_caches(2, idx.device, torch.float64)
+    prefill = model(idx[:, :7], caches=caches).logits
+    steps = [model(idx[:, t : t + 1], caches=caches).logits for t in range(7, 13)]
+    torch.testing.assert_close(torch.cat([prefill, *steps], dim=1), full, atol=1e-10, rtol=0)
