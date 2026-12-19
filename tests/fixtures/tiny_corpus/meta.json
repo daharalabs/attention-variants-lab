@@ -1,0 +1,15 @@
+{
+  "dtype": "uint16",
+  "shards": {
+    "train_000.bin": {
+      "n_tokens": 7411,
+      "sha256": "534cee04717efeffe656c10839dd656abbc58f9fea0e77d66911a256a5ebc324"
+    },
+    "val.bin": {
+      "n_tokens": 2476,
+      "sha256": "57f57c504385e2debe215a5e9c6cd548fee3fba510606fe91e06aeb61d521c80"
+    }
+  },
+  "tokenizer": "gpt2",
+  "vocab_size": 50257
+}

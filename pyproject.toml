@@ -27,6 +27,7 @@ dependencies = [
     "einops>=0.8",
     "pyyaml>=6.0",
     "tqdm>=4.66",
+    "tiktoken>=0.14.0",
 ]
 
 [project.optional-dependencies]
@@ -36,6 +37,8 @@ cpu = ["torch>=2.4"]
 gpu = ["flash-linear-attention"]
 # Remote GPU experiment runner.
 modal = ["modal"]
+# Dataset preparation (scripts/prepare_fineweb_edu.py streams FineWeb-Edu through `datasets`).
+data = ["datasets>=3.0"]
 
 [project.urls]
 Homepage = "https://github.com/sourav-dhar/attention-variants-lab"
