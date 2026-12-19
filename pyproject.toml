@@ -82,7 +82,7 @@ torch = [{ index = "pytorch-cpu", extra = "cpu" }]
 [tool.ruff]
 line-length = 100
 target-version = "py311"
-src = ["src", "tests"]
+src = ["src", "tests", "scripts"]
 
 [tool.ruff.lint]
 select = [
