@@ -17,7 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   runtime dependencies.
 - Evaluation: `attnlab.eval.recall` with `mqar_accuracy` (argmax accuracy over the labelled answer
   positions of any MQAR batches) and `passkey_accuracy` (greedy passkey retrieval per length and
-  needle depth, exact token match); `attnlab.data.synthetic.MQARBatches` serves MQAR training and
+  needle depth, exact token match; `on_error="record"` returns a row with `accuracy: None` and the
+  error for a cell the model cannot run, such as a length past a learned position table, instead
+  of aborting the sweep); `attnlab.data.synthetic.MQARBatches` serves MQAR training and
   validation batches as a pure function of `(seed, step)` (#39).
 - Training: `data.source: mqar` (with `data.mqar_kv_pairs`, and no `data.data_dir`) trains the
   loop on synthetic multi-query associative recall and records `metrics.mqar_accuracy` at the end

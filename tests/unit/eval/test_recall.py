@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 import torch
@@ -168,5 +168,62 @@ def test_passkey_accuracy_runs_on_a_tiny_model() -> None:
     model.train()
     rows = passkey_accuracy(model, _encode, lengths=[160], depths=[0.0, 1.0], n_trials=2)
     assert len(rows) == 2
-    assert all(0.0 <= float(r["accuracy"]) <= 1.0 and r["n_trials"] == 2 for r in rows)
+    assert all(0.0 <= cast(float, r["accuracy"]) <= 1.0 and r["n_trials"] == 2 for r in rows)
     assert model.training  # the mode the caller had is restored
+
+
+class _ShortTable(_Echo):
+    """Like a learned position table: ``generate`` fails for prompts longer than 200 tokens."""
+
+    def generate(self, idx: Tensor, max_new_tokens: int) -> Tensor:
+        if idx.shape[1] > 200:
+            raise ValueError(f"position {idx.shape[1]} exceeds learned table length 200")
+        return super().generate(idx, max_new_tokens)
+
+
+def _as_lm(stub: nn.Module) -> DecoderLM:
+    """The stubs stand in for a ``DecoderLM`` (``generate`` and a device are all that is used)."""
+    return cast(DecoderLM, stub)
+
+
+def test_passkey_accuracy_raise_names_the_cell() -> None:
+    model = _as_lm(_ShortTable(_encode(" 12345")))
+    with pytest.raises(ValueError, match=r"length=224, depth=0\.5.*exceeds learned table"):
+        passkey_accuracy(model, _encode, lengths=[160, 224], depths=[0.5], passkeys=[12345])
+
+
+def test_passkey_accuracy_record_keeps_the_sweep_going() -> None:
+    model = _as_lm(_ShortTable(_encode(" 12345")))
+    rows = passkey_accuracy(
+        model,
+        _encode,
+        lengths=[160, 224, 256],
+        depths=[0.0, 0.5],
+        passkeys=[12345, 54321],
+        on_error="record",
+    )
+    assert [(r["length"], r["depth"]) for r in rows] == [
+        (160, 0.0),
+        (160, 0.5),
+        (224, 0.0),
+        (224, 0.5),
+        (256, 0.0),
+        (256, 0.5),
+    ]
+    ok, failed = rows[:2], rows[2:]
+    assert all(r["accuracy"] == 0.5 and "error" not in r for r in ok)
+    for r in failed:
+        assert r["accuracy"] is None and r["n_trials"] == 2
+        assert "exceeds learned table length 200" in str(r["error"])
+
+
+def test_passkey_accuracy_rejects_an_unknown_on_error() -> None:
+    model = _as_lm(_Echo(_encode(" 1")))
+    with pytest.raises(ValueError, match="on_error"):
+        passkey_accuracy(
+            model,
+            _encode,
+            lengths=[160],
+            depths=[0.5],
+            on_error="ignore",  # type: ignore[arg-type]
+        )
