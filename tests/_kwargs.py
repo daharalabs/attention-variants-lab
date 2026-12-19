@@ -35,6 +35,7 @@ MIXER_TEST_KWARGS: dict[str, dict[str, Any]] = {
     "topk": {"k": 3},
     "gated_attention": {},
     "diff": {},
+    "moba": {"block_size": 4, "top_k": 2},
     "dsa": {"top_k": 4, "indexer_heads": 2, "indexer_dim": 8},
     "nsa": {
         "compress_block": 4,

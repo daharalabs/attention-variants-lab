@@ -114,5 +114,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   values, mixed by a learned sigmoid gate. Selection-block scores sum the compressed-block
   scores whose spans overlap, the paper's prose rule (its printed eq. 9 indexing does not
   match). A mixer of its own, with a cache of two growing KV caches and a window ring.
+- Mixture of block attention (`moba`): each query reads its own key block plus the best-scoring
+  past blocks by inner product with the block's mean-pooled key, `top_k` blocks in all (the own
+  block counts toward `top_k`); no extra parameters, the full KV cache, and exactly dense causal
+  attention when a query has at most `top_k` causal blocks.
 
 [Unreleased]: https://github.com/sourav-dhar/attention-variants-lab/commits/main
