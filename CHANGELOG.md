@@ -28,5 +28,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   multi-head (`mha`), grouped-query (`gqa`) and multi-query (`mqa`) mixers, plus a contract
   test suite that every registered mixer must pass (shapes, causality, decode equivalence,
   cache bytes, bf16, gradients).
+- Decoder harness: a pre-norm `DecoderLM` (RMSNorm, SwiGLU, no biases, tied embeddings) whose
+  layers each hold one token mixer chosen by name from the registry, so a mechanism is
+  swapped in by changing a config line.
+- Data pipeline: GPT-2 tokenizer wrapper, uint16 token shards with a metadata file, a
+  deterministic shard loader, a tiny committed fixture corpus, and
+  `scripts/prepare_fineweb_edu.py` (optional `data` extra).
+- Synthetic recall tasks: Zoology-style multi-query associative recall (MQAR) and passkey
+  retrieval generators.
+- Evaluation helpers: validation loss, loss by position, decode throughput and measured
+  cache bytes.
+- Training loop: config-driven AdamW with a cosine schedule, checkpoints, a command-line
+  entry point (`python -m attnlab.train`), and schema-validated run-result JSON; configs
+  `configs/smoke.yaml` and `configs/base_30m.yaml`.
+- Golden outputs: `tests/regression/golden/<mixer>.pt`, one seeded forward pass per
+  registered mixer, regenerated only with `scripts/make_goldens.py`; CI prints the 15
+  slowest tests (`--durations=15`) to keep the 3-minute test budget visible.
 
 [Unreleased]: https://github.com/sourav-dhar/attention-variants-lab/commits/main
