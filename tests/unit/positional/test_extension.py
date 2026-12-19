@@ -360,6 +360,12 @@ def test_extended_rope_cached_decode_equals_full_forward_on_every_rotary_mixer(
         n_kv_heads=2,
         init_std=0.1,  # larger weights so the logits are not tiny
     )
+    # A mixer that rotates a slice of the head (CSA's partial RoPE, ``rope_dim``) can be too
+    # narrow for NTK-aware scaling, which needs a rotary width of at least 4; at the test's
+    # head_dim of 8 that slice is 2 wide (the paper's is 64).
+    rope_width = getattr(model.block_list[0].mixer, "rope_dim", None)
+    if method == "ntk" and rope_width is not None and rope_width < 4:
+        pytest.skip(f"{name} rotates a slice {rope_width} wide at this head size; NTK needs >= 4")
     extend_context(model, method, scale=2.0, original_len=8)  # type: ignore[arg-type]
     idx = torch.randint(0, 64, (2, 13), generator=torch.Generator().manual_seed(1))
     with torch.no_grad():

@@ -66,6 +66,8 @@ Pushing the Frontier of Open Large Language Models", arXiv:2512.02556.
 
 from __future__ import annotations
 
+from typing import Any
+
 import torch
 from torch import Tensor, nn
 
@@ -85,6 +87,11 @@ class DSA(MHA):
         indexer_heads: ``H_I``, the number of indexer heads.
         indexer_dim: ``d_I``, the indexer head size (even: the positional scheme rotates it).
         indexer_loss_weight: scale of the KL loss reported as ``aux_loss``.
+        **mha_kwargs: the options of :class:`~attnlab.attention.mha.MHA` (``sink_logit``,
+            ``qk_norm``, ``logit_scale``, ``impl``, and any added later), forwarded as they are.
+            ``logit_scale`` also scales the main-attention logits behind the indexer's KL
+            target, so the target is the distribution the layer actually softmaxes; the indexer
+            itself reads ``x``, not ``W_q``, and ignores it.
 
     Main attention keeps :class:`~attnlab.attention.mha.MHA`'s projections with
     ``cfg.n_kv_heads`` key/value heads. Positional kinds ``"none"`` and ``"rotary"`` only: the
@@ -108,6 +115,7 @@ class DSA(MHA):
         indexer_heads: int = 4,
         indexer_dim: int = 32,
         indexer_loss_weight: float = 1.0,
+        **mha_kwargs: Any,
     ) -> None:
         if top_k < 1:
             raise ValueError(f"top_k must be at least 1, got {top_k}")
@@ -117,7 +125,7 @@ class DSA(MHA):
             raise ValueError(f"indexer_dim must be at least 1, got {indexer_dim}")
         if indexer_loss_weight < 0:
             raise ValueError(f"indexer_loss_weight must be >= 0, got {indexer_loss_weight}")
-        super().__init__(cfg, pos, layer_idx)
+        super().__init__(cfg, pos, layer_idx, **mha_kwargs)
         self.top_k = top_k
         self.indexer_heads = indexer_heads
         self.indexer_dim = indexer_dim
@@ -223,7 +231,7 @@ class DSA(MHA):
             logits = q.to(compute) @ keys.repeat_interleave(group, dim=1).to(compute).transpose(
                 -1, -2
             )
-            logits = logits * q.shape[-1] ** -0.5  # the scale softmax_attention uses
+            logits = logits * self._softmax_scale()  # the scale softmax_attention uses
             if bias is not None:
                 logits = logits + bias.to(compute)
             allowed4 = allowed3[:, None]

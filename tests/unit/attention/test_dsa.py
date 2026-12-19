@@ -68,7 +68,9 @@ def _naive_attention_rows(mixer: DSA, x: torch.Tensor, b: int, t: int, keys: lis
         )
     rows = []
     for h in range(H):
-        scores = torch.stack([(q[b, h, t] * kk[b, h // group, s]).sum() / d**0.5 for s in keys])
+        scores = torch.stack(
+            [mixer.logit_scale * (q[b, h, t] * kk[b, h // group, s]).sum() / d**0.5 for s in keys]
+        )
         rows.append(torch.softmax(scores, dim=0))
     return torch.stack(rows)  # [H, len(keys)]
 
@@ -187,10 +189,16 @@ def test_indexer_gets_grad_only_from_aux_loss(make_mixer: MakeMixer):
 INDEXER_PARAMS = ("W_qI", "W_kI", "W_w")
 
 
+@pytest.mark.parametrize("logit_scale", [1.0, 2.5])
 @pytest.mark.parametrize("dense", [True, False])
-def test_dense_warmup_kl_matches_formula(make_mixer: MakeMixer, dense: bool):
-    """Eq. 3 over all causal keys in warm-up, eq. 4 over the selected set afterwards."""
-    mixer = _dsa(make_mixer("dsa", top_k=3, indexer_loss_weight=0.5)).double()
+def test_dense_warmup_kl_matches_formula(make_mixer: MakeMixer, dense: bool, logit_scale: float):
+    """Eq. 3 over all causal keys in warm-up, eq. 4 over the selected set afterwards.
+
+    The target ``p_t`` is the distribution the layer softmaxes, so it follows ``logit_scale``.
+    """
+    mixer = _dsa(
+        make_mixer("dsa", top_k=3, indexer_loss_weight=0.5, logit_scale=logit_scale)
+    ).double()
     mixer.set_dense_warmup(dense)
     x = torch.randn(2, 9, 32, dtype=torch.float64)
     mixer(x, torch.arange(9))

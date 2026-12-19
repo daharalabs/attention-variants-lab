@@ -112,6 +112,9 @@ class MoBA(MHA):
         at position ``j``), ``q_pos [Tq]`` the query positions. Future blocks are ``-inf`` and
         the query's own block ``+inf``; the last block may be partial, and is pooled over the
         keys it has (only its own queries ever use that score, as ``+inf``).
+
+        The gate is a pure ranking of blocks per query, so the ``logit_scale`` option (a positive
+        factor on the softmax logits) cannot change which blocks it picks and is not applied here.
         """
         bs = self.block_size
         B, H_kv, Tk, d = keys.shape
