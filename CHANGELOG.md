@@ -44,5 +44,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Golden outputs: `tests/regression/golden/<mixer>.pt`, one seeded forward pass per
   registered mixer, regenerated only with `scripts/make_goldens.py`; CI prints the 15
   slowest tests (`--durations=15`) to keep the 3-minute test budget visible.
+- Multi-head latent attention (`mla`): a cached latent plus a shared decoupled rotary key,
+  with a naive full-sequence path and an absorbed-weight decode path that attends over the
+  latents directly; cache bytes `(d_c + d_R) * T`.
 
 [Unreleased]: https://github.com/sourav-dhar/attention-variants-lab/commits/main

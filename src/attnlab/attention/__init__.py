@@ -14,5 +14,6 @@ from attnlab.attention import (  # noqa: F401
     cache,
     core,
     mha,
+    mla,
     registry,
 )
