@@ -9,7 +9,7 @@ content it is the part that does not generalise. So they pretrain with RoPE, del
 rotation from every attention layer and keep training for a short while at the *original*
 length, with the original data. The model re-learns to attend by content alone (it becomes a
 NoPE model, :class:`~attnlab.positional.base.NoPE`) and then runs on longer sequences without
-any rescaling.
+rescaling the rotation (there is none left; the attention logits still get one temperature, below).
 
 The cost it introduced: a recalibration phase, because the weights were trained to expect rotated
 queries and keys and the model must learn to work without them. The paper reports it as a
@@ -21,8 +21,9 @@ well it behaves at short range depends on how well recalibration went. Two more 
 recipe live here:
 
 * *QK normalisation.* Recalibrating at a high learning rate for a long budget produced loss
-  spikes, so the paper adds an RMS normalisation of each query and key head after dropping
-  RoPE; at a lower learning rate it is not needed and did not consistently help (Appendix D.3).
+  spikes, so the paper adds QKNorm (Henry et al., 2020; it does not say which normalisation)
+  after dropping RoPE; at a lower learning rate it is not needed and did not consistently help
+  (Appendix D.3). This reference uses a per-head RMSNorm with a learned gain:
   ``drop_positional(model, qk_norm=True)`` inserts it with unit gains.
 * *A logit scale at inference.* When evaluating on longer sequences the paper applies softmax
   temperature scaling: a single scalar that multiplies the attention logits (an inverse
@@ -38,8 +39,9 @@ layer is a softmax-attention mixer (an :class:`~attnlab.attention.mha.MHA`).
 
 Recalibration recipe pins for the experiments (not run here): continue at the original sequence
 length with the original data; in the from-scratch study, 70 warm-up steps and a peak learning
-rate of 1e-3 (the pretraining peak was 3e-4); QK normalisation only at high learning rates or
-long budgets.
+rate of 1e-3 (the pretraining peak was 3e-4). QK normalisation was used for the long SmolLM-360M
+recalibrations (Appendix D.3: needed at a learning rate of 1e-3 on that model, not at 3e-4); the
+short from-scratch run at 1e-3 did not use it.
 
 Knowledge-base note: ``knowledge_base/notes/drope.md``.
 Primary source: Gelberg, Eguchi, Akiba and Cetin, "Extending the Context of Pretrained LLMs by

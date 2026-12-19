@@ -4,7 +4,9 @@ The four extension methods are RoPE subclasses, so extending a model is a swap o
 scheme: every layer that rotates with plain RoPE gets the chosen subclass, built with the same
 base. Nothing else changes, so the weights stay valid and no layer is rebuilt. (Multi-head latent
 attention also rotates through the model's scheme, on its small decoupled key of ``rope_dim``
-numbers, so the swap extends that key too; the frequencies are then computed over that width.)
+numbers, so the swap extends that key too; the frequencies are then computed over that width.
+Only that decoupled rotary term is rotated, so YaRN's attention temperature, which acts through
+the rotation, is partial on MLA: it scales ``q_r . k_r`` and leaves ``q_c . k_c`` alone.)
 
 The model's config is updated as well, so a checkpoint saved after extending rebuilds the
 extended model: ``cfg.positional`` and ``cfg.positional_kwargs`` name the new scheme and its
