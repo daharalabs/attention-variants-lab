@@ -1,0 +1,243 @@
+"""Tests for ModelConfig and the DecoderLM."""
+
+from __future__ import annotations
+
+import math
+
+import pytest
+import torch
+from torch import Tensor
+
+from attnlab.attention.base import Mixer
+from attnlab.attention.cache import Cache
+from attnlab.attention.mha import GQA, MQA, StandardMHA
+from attnlab.models.config import ModelConfig
+from attnlab.models.decoder import DecoderLM
+from attnlab.positional.base import NoPE, PositionalScheme
+from attnlab.positional.rope import RoPE
+
+pytestmark = pytest.mark.unit
+
+
+def _tiny(**overrides: object) -> ModelConfig:
+    base: dict[str, object] = {
+        "vocab_size": 64,
+        "d_model": 32,
+        "n_layers": 2,
+        "n_heads": 4,
+        "head_dim": 8,
+        "max_seq_len": 64,
+    }
+    return ModelConfig(**{**base, **overrides})  # type: ignore[arg-type]
+
+
+def test_no_bias_parameters() -> None:
+    model = DecoderLM(_tiny())
+    assert [n for n, _ in model.named_parameters() if n.endswith("bias")] == []
+
+
+def test_embeddings_are_tied() -> None:
+    model = DecoderLM(_tiny())
+    assert not hasattr(model, "lm_head")
+    names = [n for n, _ in model.named_parameters()]
+    assert "tok_emb.weight" in names
+    # a gradient through the logits reaches the embedding (there is no separate head weight)
+    idx = torch.randint(0, 64, (1, 5))
+    model(idx).logits.sum().backward()
+    assert model.tok_emb.weight.grad is not None
+
+
+def test_param_count_base_30m() -> None:
+    cfg = ModelConfig()
+    d, V, L, hidden = cfg.d_model, cfg.vocab_size, cfg.n_layers, 1024  # 8/3 * 384 = 1024
+    attention = 4 * d * d  # W_q, W_k, W_v, W_o with H = H_kv = 6, head_dim = 64
+    ffn = 3 * d * hidden
+    expected = V * d + L * (attention + ffn + 2 * d) + d  # embedding + blocks + final norm
+    assert DecoderLM(cfg).num_params() == expected
+
+
+def test_resolved_sizes() -> None:
+    cfg = ModelConfig(d_model=32, n_heads=4)
+    assert (cfg.resolved_n_kv_heads(), cfg.resolved_head_dim(), cfg.resolved_ffn_hidden()) == (
+        4,
+        8,
+        128,  # ceil(8/3 * 32) = 86 -> next multiple of 64
+    )
+    assert ModelConfig(n_kv_heads=2, head_dim=16, ffn_hidden=100).resolved_n_kv_heads() == 2
+    assert ModelConfig(ffn_hidden=100).resolved_ffn_hidden() == 100
+    with pytest.raises(ValueError, match="head_dim"):
+        ModelConfig(d_model=30, n_heads=4).resolved_head_dim()
+
+
+def test_config_round_trips() -> None:
+    cfg = _tiny(layers=["mha", "mqa"], mixer_kwargs={"qk_norm": True}, n_kv_heads=2)
+    data = cfg.to_dict()
+    assert ModelConfig.from_dict(data) == cfg
+    data["mixer_kwargs"]["qk_norm"] = False  # the dict is a copy, not a view
+    assert cfg.mixer_kwargs == {"qk_norm": True}
+
+
+def test_config_defaults_are_not_shared() -> None:
+    a, b = ModelConfig(), ModelConfig()
+    a.mixer_kwargs["x"] = 1
+    assert b.mixer_kwargs == {}
+
+
+def test_layers_list_overrides_mixer() -> None:
+    cfg = _tiny(mixer="gqa", layers=["mha", "mqa"], n_kv_heads=2)
+    model = DecoderLM(cfg)
+    assert [type(b.mixer) for b in model.block_list] == [StandardMHA, MQA]
+
+
+def test_layers_length_must_match_n_layers() -> None:
+    with pytest.raises(ValueError, match="n_layers"):
+        DecoderLM(_tiny(layers=["mha"]))
+
+
+def test_mixer_kwargs_reach_the_mixer() -> None:
+    model = DecoderLM(_tiny(mixer="gqa", n_kv_heads=2, mixer_kwargs={"sink_logit": True}))
+    assert all(
+        isinstance(b.mixer, GQA) and b.mixer.sink_logit is not None for b in model.block_list
+    )
+    assert all(b.mixer.n_kv_heads == 2 for b in model.block_list)
+
+
+def test_cached_logits_match_full_forward() -> None:
+    torch.manual_seed(0)
+    model = DecoderLM(_tiny())
+    idx = torch.randint(0, 64, (2, 11))
+    full = model(idx).logits
+    caches = model.init_caches(2, idx.device, torch.float32)
+    steps = [model(idx[:, t : t + 1], caches=caches).logits for t in range(11)]
+    torch.testing.assert_close(torch.cat(steps, dim=1), full, atol=1e-5, rtol=0)
+
+
+def test_prefill_then_decode_matches_full_forward() -> None:
+    torch.manual_seed(0)
+    model = DecoderLM(_tiny())
+    idx = torch.randint(0, 64, (2, 11))
+    full = model(idx).logits
+    caches = model.init_caches(2, idx.device, torch.float32)
+    prefill = model(idx[:, :5], caches=caches).logits
+    rest = [model(idx[:, t : t + 1], caches=caches).logits for t in range(5, 11)]
+    torch.testing.assert_close(torch.cat([prefill, *rest], dim=1), full, atol=1e-5, rtol=0)
+
+
+def test_generate_matches_uncached_greedy_loop() -> None:
+    torch.manual_seed(0)
+    model = DecoderLM(_tiny())
+    prompt = torch.randint(0, 64, (2, 4))
+    expected = prompt
+    for _ in range(8):
+        nxt = model(expected).logits[:, -1].argmax(dim=-1, keepdim=True)
+        expected = torch.cat([expected, nxt], dim=1)
+    first = model.generate(prompt, 8)
+    assert torch.equal(first, expected)
+    assert torch.equal(model.generate(prompt, 8), first)
+    assert torch.equal(model.generate(prompt, 0), prompt)
+
+
+def test_cache_bytes_sums_layers_and_matches_measurement() -> None:
+    torch.manual_seed(0)
+    model = DecoderLM(_tiny(layers=["mha", "mqa"]))
+    idx = torch.randint(0, 64, (1, 9))
+    caches = model.init_caches(1, idx.device, torch.float32)
+    model(idx, caches=caches)
+    assert model.cache_bytes(9, torch.float32) == sum(c.nbytes() for c in caches)
+    # MHA: 2 * 4 heads * 8 * 9 * 4 bytes; MQA: 2 * 1 * 8 * 9 * 4 bytes
+    assert model.cache_bytes(9, torch.float32) == (2 * 4 * 8 * 9 * 4) + (2 * 1 * 8 * 9 * 4)
+
+
+def test_replace_positional_rebinds_every_layer() -> None:
+    model = DecoderLM(_tiny())
+    old = model.block_list[0].mixer.pos
+    assert isinstance(old, RoPE)
+    new = RoPE(d_model=32, n_heads=4, head_dim=8, max_seq_len=64, base=500.0)
+    model.replace_positional("rope", new)
+    assert all(b.mixer.pos is new for b in model.block_list)
+    assert model.positionals["rope"] is new
+    with pytest.raises(ValueError, match="gone"):
+        model.replace_positional("gone", new)
+
+
+def test_replace_positional_changes_the_output() -> None:
+    torch.manual_seed(0)
+    model = DecoderLM(_tiny())
+    idx = torch.randint(0, 64, (1, 9))
+    before = model(idx).logits
+    model.replace_positional("rope", NoPE(d_model=32, n_heads=4, head_dim=8, max_seq_len=64))
+    assert not torch.allclose(model(idx).logits, before)
+    assert "rope" not in model.positionals
+
+
+class _Additive(PositionalScheme):
+    """Test scheme (deliberately unregistered): adds a constant to the embeddings."""
+
+    name = "test_additive"
+    kind = "additive"
+    embedding_scale = 3.0
+
+    def embed(self, positions: torch.Tensor) -> torch.Tensor:
+        return torch.full((positions.shape[0], self.d_model), 0.5)
+
+
+def test_additive_scheme_scales_and_adds_to_embeddings() -> None:
+    torch.manual_seed(0)
+    model = DecoderLM(_tiny(positional="nope"))
+    model.replace_positional("nope", _Additive(d_model=32, n_heads=4, head_dim=8, max_seq_len=64))
+    seen: list[torch.Tensor] = []
+    model.block_list[0].register_forward_pre_hook(lambda _m, args: seen.append(args[0]))
+    idx = torch.randint(0, 64, (2, 6))
+    model(idx)
+    torch.testing.assert_close(seen[0], model.tok_emb(idx) * 3.0 + 0.5)
+
+
+def test_explicit_positions_are_used() -> None:
+    torch.manual_seed(0)
+    model = DecoderLM(_tiny())
+    idx = torch.randint(0, 64, (1, 5))
+    # RoPE is relative, so only a change in the gaps between positions changes the output
+    gapped = model(idx, positions=torch.tensor([0, 1, 2, 10, 11])).logits
+    assert not torch.allclose(gapped, model(idx).logits)
+    shifted = model(idx, positions=torch.arange(5) + 7).logits
+    torch.testing.assert_close(shifted, model(idx).logits, atol=1e-5, rtol=0)
+
+
+def _report_aux_loss(mixer: Mixer, value: float) -> None:
+    """Make ``mixer`` set ``aux_loss = value`` after each forward (as a real mixer would)."""
+    original = mixer.forward
+
+    def forward(
+        x: Tensor, positions: Tensor, cache: Cache | None = None
+    ) -> tuple[Tensor, Cache | None]:
+        out = original(x, positions, cache)
+        mixer.aux_loss = torch.tensor(value)
+        return out
+
+    mixer.forward = forward  # type: ignore[method-assign]
+
+
+def test_aux_loss_sums_non_none_mixer_losses() -> None:
+    model = DecoderLM(_tiny())
+    idx = torch.randint(0, 64, (1, 4))
+    assert model(idx).aux_loss is None
+    _report_aux_loss(model.block_list[0].mixer, 1.5)
+    aux = model(idx).aux_loss
+    assert aux is not None
+    assert aux.item() == pytest.approx(1.5)  # the other mixer reports None and is skipped
+    _report_aux_loss(model.block_list[1].mixer, 2.0)
+    aux = model(idx).aux_loss
+    assert aux is not None
+    assert aux.item() == pytest.approx(3.5)
+
+
+def test_init_scales_residual_projections() -> None:
+    torch.manual_seed(0)
+    cfg = _tiny(d_model=256, n_heads=4, head_dim=64, n_layers=8, ffn_hidden=512, vocab_size=512)
+    model = DecoderLM(cfg)
+    residual = 0.02 / math.sqrt(2 * 8)
+    assert model.tok_emb.weight.std().item() == pytest.approx(0.02, rel=0.05)
+    block = model.block_list[0]
+    assert block.ffn.W_1.weight.std().item() == pytest.approx(0.02, rel=0.05)
+    assert block.ffn.W_2.weight.std().item() == pytest.approx(residual, rel=0.05)
+    assert block.mixer.W_o.weight.std().item() == pytest.approx(residual, rel=0.05)  # type: ignore[union-attr,operator]
