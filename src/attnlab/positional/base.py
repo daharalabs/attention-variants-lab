@@ -69,7 +69,21 @@ class PositionalScheme(nn.Module):
 class NoPE(PositionalScheme):
     """No positional encoding: attention sees only content (causal masking still leaks order).
 
-    The baseline every other scheme is measured against.
+    The baseline every other scheme is measured against. The problem it answers: does a decoder
+    need explicit positions at all? Under a causal mask each token can count how many tokens it
+    attends to, so order information is available without any positional signal, and a model with
+    none has nothing tied to a training length. Kazemnejad et al. found that such a model
+    generalised to longer inputs better than every explicit scheme they compared (T5 bias, ALiBi,
+    RoPE, absolute embeddings) on their synthetic reasoning tasks.
+
+    The cost it introduces: no compute or cache (it adds nothing), but the evidence is from a
+    ~107M-parameter model trained from scratch on synthetic tasks, not natural language at scale,
+    and removing the rotation from an existing RoPE checkpoint needs recalibration (see DroPE in
+    :mod:`attnlab.positional.drope`).
+
+    Knowledge-base note: ``knowledge_base/notes/nope-length-generalization.md``. Primary source:
+    Kazemnejad et al., "The Impact of Positional Encoding on Length Generalization in
+    Transformers", arXiv:2305.19466.
     """
 
     name = "nope"
