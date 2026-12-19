@@ -238,6 +238,16 @@ def test_data_meta_sha256_may_be_null(tmp_path: Path) -> None:
         validate_run_result(obj)
 
 
+def test_remote_paths_flag_is_optional_and_only_true(tmp_path: Path) -> None:
+    _, obj = _written(tmp_path)
+    validate_run_result(obj)
+    obj["remote_paths"] = True
+    validate_run_result(obj)
+    obj["remote_paths"] = False
+    with pytest.raises(ValueError, match="remote_paths"):
+        validate_run_result(obj)
+
+
 def test_checkpoint_key_is_optional(tmp_path: Path) -> None:
     _, obj = _written(tmp_path)
     del obj["checkpoint"]

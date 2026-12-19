@@ -15,7 +15,7 @@ from torch import Tensor
 from attnlab.models.decoder import DecoderLM
 from attnlab.train import loop
 from attnlab.train.config import RunConfig, load_config
-from attnlab.train.loop import train
+from attnlab.train.loop import DivergedError, train
 
 pytestmark = pytest.mark.integration
 
@@ -115,8 +115,10 @@ def test_error_says_the_update_was_not_applied(
 ) -> None:
     wrapper = _Wrapper({3: lambda total, ce: (total * float("nan"), ce * float("nan"))})
     _install(monkeypatch, wrapper)
-    with pytest.raises(RuntimeError) as info:
+    with pytest.raises(DivergedError) as info:
         train(_smoke(tmp_path))
+    assert isinstance(info.value, RuntimeError)  # callers that catch RuntimeError keep working
+    assert info.value.step == 3
     message = str(info.value)
     assert "update 3 was not applied" in message
     assert "after 2 updates" in message

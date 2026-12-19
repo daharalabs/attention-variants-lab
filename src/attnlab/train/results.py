@@ -122,7 +122,9 @@ def validate_run_result(obj: dict[str, Any]) -> None:
     (``[]`` when none has one; MLA, NSA and CSA have no switch and always run the reference
     softmax), so a speed comparison can check that its arms used the same softmax.
     Optional: ``metrics.peak_memory_bytes`` (int or ``None``), ``metrics.mqar_accuracy`` (number;
-    runs trained on synthetic MQAR only) and ``checkpoint`` (str).
+    runs trained on synthetic MQAR only), ``checkpoint`` (str) and ``remote_paths`` (``true``
+    when a launcher saved the result of a remote run: the paths in ``config`` and ``checkpoint``
+    then name files on that machine, not local ones).
     """
     if not isinstance(obj, dict):
         raise ValueError("run result must be a JSON object")
@@ -137,6 +139,8 @@ def validate_run_result(obj: dict[str, Any]) -> None:
         _check(obj, key, _is_iso8601, "an ISO 8601 timestamp")
     if "checkpoint" in obj:
         _check(obj, "checkpoint", lambda v: isinstance(v, str), "a string")
+    if "remote_paths" in obj:
+        _check(obj, "remote_paths", lambda v: v is True, "true")
     resumes = _check(obj, "resumes", lambda v: isinstance(v, list), "a list")
     for i, resume in enumerate(resumes):
         if not isinstance(resume, dict):
