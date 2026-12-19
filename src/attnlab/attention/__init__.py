@@ -15,6 +15,7 @@ from attnlab.attention import (  # noqa: F401
     core,
     deltanet,
     differential,
+    dsa,
     gated_attention,
     gated_deltanet,
     gla,

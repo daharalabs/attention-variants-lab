@@ -165,7 +165,7 @@ class MHA(Mixer):
         if self.cache_unrotated_keys:
             keys = self.pos.rotate(keys, rot_k_pos)
         bias = self.pos.score_bias(q, rot_q_pos, rot_k_pos)
-        mask = self._refine_mask(q, keys, bias, mask)
+        mask = self._refine_mask(q, keys, bias, mask, x=x, q_pos=rot_q_pos, cache=cache)
         sink = self.sink_logit
         if self.pos.kind == "bias":
             out, weights = softmax_attention(
@@ -255,7 +255,17 @@ class MHA(Mixer):
         """
         return build_mask(q_pos, k_pos)
 
-    def _refine_mask(self, q: Tensor, keys: Tensor, bias: Tensor | None, mask: Tensor) -> Tensor:
+    def _refine_mask(
+        self,
+        q: Tensor,
+        keys: Tensor,
+        bias: Tensor | None,
+        mask: Tensor,
+        *,
+        x: Tensor | None = None,
+        q_pos: Tensor | None = None,
+        cache: Cache | None = None,
+    ) -> Tensor:
         """Hook: narrow ``mask`` using the scores themselves; the default returns it unchanged.
 
         Called with the final rotated ``q [B, H, Tq, d]``, ``keys [B, H_kv, Tk, d]``, the
@@ -264,8 +274,10 @@ class MHA(Mixer):
         broadcastable to ``[B, H, Tq, Tk]`` that is a subset of ``mask``; softmax then runs
         over the selected keys only.
 
-        The selection sees ``q``, ``keys`` and ``bias`` only; a mixer that needs the hidden
-        state or its own key cache (a learned indexer) must extend this hook, not work around it.
+        ``x [B, Tq, d_model]`` (the layer input), ``q_pos`` (the positions the queries were
+        rotated with) and ``cache`` (the layer cache after :meth:`_cache_step`, or ``None``) are
+        passed for a selection that has parameters of its own, such as a learned indexer with
+        its own key cache; a selection computed from ``q``, ``keys`` and ``bias`` ignores them.
         """
         return mask
 

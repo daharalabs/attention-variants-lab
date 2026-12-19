@@ -72,6 +72,8 @@ class TrainConfig:
     ``max_steps`` counts optimiser updates; each update consumes ``grad_accum`` micro-batches.
     ``checkpoint_every = 0`` writes only the final checkpoint. ``device`` is ``auto``, ``cpu``,
     ``cuda``, ``cuda:N`` or ``mps``; ``precision`` is ``auto``, ``fp32`` or ``bf16``.
+    ``indexer_warmup_steps`` is the number of first updates during which mixers that define
+    ``set_dense_warmup`` (DeepSeek sparse attention) attend densely while their indexer learns.
     """
 
     max_steps: int
@@ -81,6 +83,7 @@ class TrainConfig:
     device: str = "auto"
     precision: str = "auto"
     grad_accum: int = 1
+    indexer_warmup_steps: int = 0
 
     def __post_init__(self) -> None:
         _positive("train.max_steps", self.max_steps)
@@ -89,6 +92,10 @@ class TrainConfig:
         _positive("train.grad_accum", self.grad_accum)
         if self.checkpoint_every < 0:
             raise ValueError(f"train.checkpoint_every must be >= 0, got {self.checkpoint_every}")
+        if self.indexer_warmup_steps < 0:
+            raise ValueError(
+                f"train.indexer_warmup_steps must be >= 0, got {self.indexer_warmup_steps}"
+            )
 
 
 @dataclass
