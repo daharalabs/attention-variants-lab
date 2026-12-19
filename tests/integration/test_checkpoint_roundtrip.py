@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 import torch
@@ -10,7 +11,13 @@ import torch.nn.functional as F
 
 from attnlab.models.config import ModelConfig
 from attnlab.models.decoder import DecoderLM
-from attnlab.train.checkpoint import load_checkpoint, save_checkpoint
+from attnlab.train.checkpoint import (
+    latest_checkpoint,
+    load_checkpoint,
+    prune_checkpoints,
+    restore_training,
+    save_checkpoint,
+)
 from attnlab.train.config import DataConfig, OptimConfig, RunConfig, TrainConfig
 from attnlab.train.optim import build_optimizer
 
@@ -93,4 +100,98 @@ def test_checkpoint_loads_with_weights_only(tmp_path: Path) -> None:
     save_checkpoint(tmp_path / "c.pt", model=model, optimizer=opt, step=7, cfg=cfg)
     blob = torch.load(tmp_path / "c.pt", map_location="cpu", weights_only=True)
     assert blob["step"] == 7
-    assert set(blob) == {"model", "optimizer", "step", "config"}
+    assert set(blob) == {"model", "optimizer", "step", "config", "loop_state"}
+
+
+def _saved(path: Path, *, loop_state: dict[str, Any] | None = None) -> RunConfig:
+    cfg = _cfg()
+    model = DecoderLM(MODEL)
+    opt = build_optimizer(model, cfg.optim)
+    save_checkpoint(path, model=model, optimizer=opt, step=3, cfg=cfg, loop_state=loop_state)
+    return cfg
+
+
+def test_loop_state_roundtrip(tmp_path: Path) -> None:
+    state = {
+        "history": [{"step": 0, "train_loss": 4.5, "val_loss": None, "lr": 1e-3}],
+        "interval_loss_sum": 1.5,
+        "interval_updates": 3,
+        "resumes": [{"step": 2, "checkpoint": "a/step_2.pt"}],
+    }
+    cfg = _saved(tmp_path / "c.pt", loop_state=state)
+    model = DecoderLM(MODEL)
+    opt = build_optimizer(model, cfg.optim)
+    step, saved_cfg, loop_state = restore_training(tmp_path / "c.pt", model=model, optimizer=opt)
+    assert step == 3
+    assert saved_cfg == cfg.to_dict()
+    assert loop_state == state
+
+
+def test_restore_returns_empty_state_for_old_checkpoints(tmp_path: Path) -> None:
+    cfg = _cfg()
+    model = DecoderLM(MODEL)
+    opt = build_optimizer(model, cfg.optim)
+    old = {
+        "model": model.state_dict(),
+        "optimizer": opt.state_dict(),
+        "step": 5,
+        "config": cfg.to_dict(),
+    }  # the layout before loop state existed
+    torch.save(old, tmp_path / "old.pt")
+    step, _, loop_state = restore_training(tmp_path / "old.pt", model=model, optimizer=opt)
+    assert (step, loop_state) == (5, {})
+    _saved(tmp_path / "none.pt")  # saved without any loop state
+    assert restore_training(tmp_path / "none.pt", model=model, optimizer=opt)[2] == {}
+
+
+def test_restore_validates_the_config_before_touching_the_model(tmp_path: Path) -> None:
+    cfg = _saved(tmp_path / "c.pt")
+    other = DecoderLM(MODEL)
+    before = [p.clone() for p in other.parameters()]
+
+    def refuse(saved: dict[str, Any]) -> None:
+        assert saved == cfg.to_dict()
+        raise ValueError("config differs")
+
+    with pytest.raises(ValueError, match="config differs"):
+        restore_training(
+            tmp_path / "c.pt",
+            model=other,
+            optimizer=build_optimizer(other, cfg.optim),
+            check_config=refuse,
+        )
+    assert all(torch.equal(a, b) for a, b in zip(before, other.parameters(), strict=True))
+
+
+def _touch(directory: Path, *names: str) -> None:
+    directory.mkdir(parents=True, exist_ok=True)
+    for name in names:
+        (directory / name).write_bytes(b"x")
+
+
+def test_latest_checkpoint_order(tmp_path: Path) -> None:
+    run_dir = tmp_path / "run"
+    assert latest_checkpoint(run_dir) is None  # a directory that does not exist
+    run_dir.mkdir()
+    assert latest_checkpoint(run_dir) is None  # an empty one
+    _touch(run_dir, "step_2.pt", "step_10.pt", "step_9.pt.tmp", "notes.txt", "step_x.pt")
+    assert latest_checkpoint(run_dir) == run_dir / "step_10.pt"  # numeric, not alphabetical
+    _touch(run_dir, "final.pt")
+    assert latest_checkpoint(run_dir) == run_dir / "final.pt"
+
+
+def test_prune_keeps_the_newest(tmp_path: Path) -> None:
+    run_dir = tmp_path / "run"
+    _touch(run_dir, "step_2.pt", "step_4.pt", "step_6.pt", "step_8.pt.tmp", "final.pt")
+    removed = prune_checkpoints(run_dir, 1)
+    assert sorted(p.name for p in removed) == ["step_2.pt", "step_4.pt"]
+    assert sorted(p.name for p in run_dir.iterdir()) == ["final.pt", "step_6.pt", "step_8.pt.tmp"]
+    assert prune_checkpoints(run_dir, 1) == []  # nothing left to delete
+
+
+def test_prune_zero_keeps_everything(tmp_path: Path) -> None:
+    run_dir = tmp_path / "run"
+    _touch(run_dir, "step_2.pt", "step_4.pt")
+    assert prune_checkpoints(run_dir, 0) == []
+    assert len(list(run_dir.iterdir())) == 2
+    assert prune_checkpoints(tmp_path / "missing", 2) == []
