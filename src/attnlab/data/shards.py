@@ -2,9 +2,10 @@
 
 A shard has no header: it is exactly ``2 * n_tokens`` bytes, so ``np.memmap`` can open it
 without reading it and a reader can check its length against the metadata. The sidecar
-records the tokenizer, the vocabulary size and, for every shard, its token count and a
-SHA-256 of its bytes, so a silently truncated or edited shard is caught by
-:func:`verify_shards` before an experiment trains on it.
+records the tokenizer, the vocabulary size, where the text came from (dataset, config and
+revision, when known) and, for every shard, its token count and a SHA-256 of its bytes, so a
+silently truncated or edited shard is caught by :func:`verify_shards` before an experiment
+trains on it.
 """
 
 from __future__ import annotations
@@ -38,6 +39,8 @@ class ShardMeta:
     vocab_size: int
     dtype: str
     shards: dict[str, ShardInfo]
+    source: dict[str, str] | None = None
+    """Where the text came from (dataset, config, pinned revision); ``None`` if unrecorded."""
 
 
 def _sha256_file(path: Path) -> str:
@@ -51,9 +54,12 @@ def _sha256_file(path: Path) -> str:
 def write_shard(path: Path, tokens: np.ndarray) -> ShardInfo:
     """Write ``tokens`` as little-endian ``uint16`` and return its :class:`ShardInfo`.
 
-    Raises ``ValueError`` (and writes nothing) for an empty or non-1-D array or for a value
-    outside ``[0, 65535]``.
+    Raises ``ValueError`` (and writes nothing) for an array that is not of an integer dtype
+    (floats and booleans are refused, so a stray ``float32`` array cannot be silently
+    truncated), for an empty or non-1-D array, or for a value outside ``[0, 65535]``.
     """
+    if not np.issubdtype(tokens.dtype, np.integer):
+        raise ValueError(f"tokens must have an integer dtype, got {tokens.dtype}")
     if tokens.ndim != 1:
         raise ValueError(f"tokens must be 1-D, got shape {tokens.shape}")
     if tokens.size == 0:
@@ -86,7 +92,17 @@ def read_meta(directory: Path) -> ShardMeta:
         vocab_size=raw["vocab_size"],
         dtype=raw["dtype"],
         shards={name: ShardInfo(**info) for name, info in raw["shards"].items()},
+        source=raw.get("source"),
     )
+
+
+def meta_sha256(directory: Path) -> str:
+    """SHA-256 (hex) of the bytes of ``directory/meta.json``.
+
+    ``meta.json`` lists the SHA-256 of every shard, so this one hash identifies the whole
+    dataset a run trained on; results files record it.
+    """
+    return hashlib.sha256((directory / META_NAME).read_bytes()).hexdigest()
 
 
 def check_shard_size(directory: Path, name: str, info: ShardInfo) -> None:

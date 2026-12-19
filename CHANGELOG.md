@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Data: `scripts/prepare_fineweb_edu.py` reads FineWeb-Edu at a pinned dataset commit and records
+  the source (dataset, config, revision) in `meta.json`; `write_shard` refuses non-integer
+  arrays; `meta_sha256` hashes `meta.json` so a run can name the dataset it used (#40).
+
 ## [0.2.0] - 2026-12-19
 
 v0.1.0 (the scaffold and the knowledge base) was never tagged, so the first release, v0.2.0,
