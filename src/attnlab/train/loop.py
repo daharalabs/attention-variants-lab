@@ -11,9 +11,9 @@ What the results JSON records (see :mod:`attnlab.train.results`):
 * After the micro-batches of every update and before ``optimizer.step()``, the loop checks that
   the update's mean cross-entropy and the global gradient norm are finite, and raises
   ``RuntimeError`` at the first one that is not, so a diverged run stops at once and neither
-  the weights nor the last checkpoint are touched afterwards. The check reads two scalars back
-  from the device per update (a host sync), which is negligible next to an update of tens of
-  thousands of tokens.
+  the weights nor the last checkpoint are touched afterwards. The two scalars are read back
+  from the device together, one host sync per update, which is negligible next to an update of
+  tens of thousands of tokens.
 * ``history`` has an entry at ``step`` 0, at every ``eval_every``-th step and at the last
   step. ``step`` counts completed updates, except that the entry at 0 is written *before* the
   first update: its ``train_loss`` is the loss at initialisation on the first batch (about
@@ -94,15 +94,31 @@ def _sync(device: torch.device) -> None:
         torch.mps.synchronize()
 
 
-def _check_finite(name: str, value: float, step: int, last_checkpoint: Path | None = None) -> float:
+def _check_finite(
+    name: str,
+    value: float,
+    step: int,
+    last_checkpoint: Path | None = None,
+    *,
+    before_update: bool = False,
+) -> float:
     """Return ``value`` if it is finite; otherwise raise ``RuntimeError`` naming the step.
 
     The message also names ``last_checkpoint`` (the newest periodic checkpoint this run
-    wrote), or says that none exists, so the reader knows where a restart can begin.
+    wrote), or says that none exists, so the reader knows where a restart can begin. With
+    ``before_update`` (the value was checked before ``optimizer.step()``) it adds that update
+    ``step`` was not applied, so the weights are still those after ``step - 1`` updates, and
+    what to try.
     """
     if not math.isfinite(value):
         saved = f"last checkpoint: {last_checkpoint}" if last_checkpoint else "no checkpoint saved"
-        raise RuntimeError(f"{name} is {value} at step {step}: the run diverged ({saved})")
+        hint = (
+            f"; update {step} was not applied, the weights are those after {step - 1} updates. "
+            "Try a lower optim.lr or check optim.grad_clip"
+            if before_update
+            else ""
+        )
+        raise RuntimeError(f"{name} is {value} at step {step}: the run diverged ({saved}){hint}")
     return value
 
 
@@ -232,13 +248,15 @@ def train(cfg: RunConfig) -> Path:
             (total / t.grad_accum).backward()
             ce_sum += ce.detach()
         completed = update + 1
-        update_loss = _check_finite(
-            "train loss", ce_sum.item() / t.grad_accum, completed, last_checkpoint
-        )
         grad_norm = torch.nn.utils.clip_grad_norm_(
             model.parameters(), o.grad_clip if o.grad_clip > 0 else float("inf")
         )
-        _check_finite("gradient norm", float(grad_norm), completed, last_checkpoint)
+        # One device-to-host transfer for both scalars; the loss is checked first.
+        update_loss, norm_value = torch.stack(
+            [ce_sum / t.grad_accum, grad_norm.float().to(ce_sum.device)]
+        ).tolist()
+        _check_finite("train loss", update_loss, completed, last_checkpoint, before_update=True)
+        _check_finite("gradient norm", norm_value, completed, last_checkpoint, before_update=True)
         optimizer.step()
         interval_loss_sum += update_loss
         interval_updates += 1
