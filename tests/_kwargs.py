@@ -34,6 +34,7 @@ MIXER_TEST_KWARGS: dict[str, dict[str, Any]] = {
     "sparse_fixed": {"stride": 4, "n_summary": 2},
     "topk": {"k": 3},
     "gated_attention": {},
+    "diff": {},
 }
 
 

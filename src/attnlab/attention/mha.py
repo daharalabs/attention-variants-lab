@@ -184,13 +184,33 @@ class MHA(Mixer):
             if extra is not None:
                 out = out + extra
         else:
-            out = softmax_attention(
-                q, keys, values, mask=mask, bias=bias, scale=scale, sink_logit=sink, impl=self.impl
-            )
+            out = self._attend(q, keys, values, mask, bias, sink)
         merged = out.transpose(1, 2).reshape(B, T, -1)
         if self.W_gate is not None:
             merged = merged * torch.sigmoid(self.W_gate(x))
         return self.W_o(merged), cache
+
+    def _attend(
+        self,
+        q: Tensor,
+        keys: Tensor,
+        values: Tensor,
+        mask: Tensor,
+        bias: Tensor | None,
+        sink: Tensor | None,
+    ) -> Tensor:
+        """Hook: turn the final ``q``, ``keys``, ``values`` into per-head outputs.
+
+        The default is one softmax attention, ``[B, H, Tq, d]``. A mixer that combines several
+        attention maps (differential attention) overrides it; the result is merged over its
+        heads and fed to ``W_o``, so ``H_out * d_out`` must equal ``n_heads * head_dim``.
+
+        Not called with a ``"bias"`` positional scheme: that path needs the attention weights
+        for the scheme's value term, so such a mixer cannot override this hook.
+        """
+        return softmax_attention(
+            q, keys, values, mask=mask, bias=bias, sink_logit=sink, impl=self.impl
+        )
 
     def _cache_step(
         self, k: Tensor, v: Tensor, positions: Tensor, cache: Cache

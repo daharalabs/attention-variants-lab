@@ -99,5 +99,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sigmoid gate on the attention output before the output projection (gate position G1 of Qiu
   et al.); `MHA` gains an `output_gate` option, off by default and numerically identical when
   off, that the mixer switches on.
+- Differential attention (`diff`): two softmax maps per head subtracted with a learned, layer-
+  shared `lambda` (re-parameterised, initialised from the layer index), per-head RMSNorm and the
+  fixed `(1 - lambda_init)` output scale (Ye et al.); `MHA` gains an `_attend` hook, the single
+  softmax attention by default, that the mixer overrides to combine the two maps.
 
 [Unreleased]: https://github.com/sourav-dhar/attention-variants-lab/commits/main
