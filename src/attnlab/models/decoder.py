@@ -217,6 +217,17 @@ class DecoderLM(nn.Module):
         """
         return self.num_params() - self.num_embedding_params()
 
+    def softmax_impls(self) -> list[str]:
+        """Sorted distinct softmax implementations (``"reference"``, ``"sdpa"``) the layers use.
+
+        Read from each mixer's ``impl`` attribute. A mixer without one (MLA, NSA, CSA and the
+        recurrent mixers) always runs the reference softmax or no softmax, and adds nothing, so
+        a model of only such mixers returns ``[]``. The results JSON records this list: GPU
+        speeds compare fairly only between runs that used the same implementation.
+        """
+        impls = {getattr(block.mixer, "impl", None) for block in self.block_list}
+        return sorted(i for i in impls if isinstance(i, str))
+
     def replace_positional(self, old_name: str, new_scheme: PositionalScheme) -> None:
         """Swap the scheme named ``old_name`` for ``new_scheme`` in every layer using it.
 

@@ -1,4 +1,5 @@
-# The 30M-parameter base model of the lab (29.9M with tied GPT-2 embeddings).
+# The small 30M-class base model of the lab: 29.9M total, 10.6M non-embedding. The E1 base is
+# `e1_base.yaml` (30.4M non-embedding).
 # Learning rate, batch size and schedule are starting values, tuned per experiment.
 # `mixer` and `positional` select the mechanism under test; everything else is held fixed.
 # Prepare the data first (scripts/prepare_fineweb_edu.py), then from the repository root:

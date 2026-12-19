@@ -47,6 +47,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   top-level `resumes` list (empty for an uninterrupted run) whose entries record the git commit,
   dirty flag and data hash of the session that resumed; pruning never deletes the checkpoint just
   written, and a checkpoint saved without loop state is refused with a clear error (#25).
+- Configs: `configs/e1_base.yaml`, the E1 base model: d 512, 8 layers, 8 heads of 64, SwiGLU 1,792,
+  about 30.4M non-embedding parameters (30,417,408; 56,148,992 with the tied embedding), and 1,526
+  updates of 65,536 tokens (about 100M). It writes `optim.decay_token_embedding: false` explicitly
+  and never sets a mixer `impl`, so every softmax arm runs the reference softmax and GPU speeds
+  compare like with like. The results JSON gains the required `metrics.softmax_impls` (sorted
+  distinct `impl` of the model's mixers, from the new `DecoderLM.softmax_impls()`) (#53).
 
 ## [0.2.0] - 2026-12-19
 

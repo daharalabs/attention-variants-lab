@@ -74,6 +74,11 @@ def test_two_layer_model_loss_drops(tmp_path: Path) -> None:
     assert metrics["num_embedding_params"] > 0
 
 
+def test_smoke_records_softmax_impls(tmp_path: Path) -> None:
+    metrics = _read(train(_smoke(tmp_path, "train.max_steps=1", "train.eval_every=1")))["metrics"]
+    assert metrics["softmax_impls"] == ["reference"]
+
+
 def test_learning_rate_follows_the_schedule(tmp_path: Path) -> None:
     history = _read(train(_smoke(tmp_path)))["metrics"]["history"]
     assert history[0]["lr"] == pytest.approx(3e-3 / 5)  # first warmup step

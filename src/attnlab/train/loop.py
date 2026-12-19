@@ -466,6 +466,7 @@ def train(cfg: RunConfig, *, on_checkpoint: Callable[[Path], None] | None = None
         "num_params": model.num_params(),
         "num_embedding_params": model.num_embedding_params(),
         "num_non_embedding_params": model.num_non_embedding_params(),
+        "softmax_impls": model.softmax_impls(),
         "peak_memory_bytes": (
             int(torch.cuda.max_memory_allocated(device)) if device.type == "cuda" else None
         ),
