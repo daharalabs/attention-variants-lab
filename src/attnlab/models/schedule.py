@@ -10,8 +10,9 @@ layer's state does not, so the ratio and placement of ``G`` layers set how the c
 
 Problem answered: comparing schedules needs the cache cost next to the quality, per context
 length, from one function. Cost introduced: a layer's positional scheme no longer has to be
-the model's. The recurrent mixers accept only ``"none"``, so a RoPE model with ``D`` layers
-must say so explicitly (``pattern_positional={"D": "nope"}``); there is no silent fallback.
+the model's. The recurrent mixers accept only ``"nope"`` (no positional encoding), so a RoPE
+model with ``D`` layers must say so explicitly (``pattern_positional={"D": "nope"}``); there is
+no silent fallback.
 
 Notes: ``knowledge_base/notes/lightninglm-v4.md`` (the ``DDDGDDDG`` schedule and the ratio
 question the E3 experiment asks).
@@ -69,14 +70,18 @@ def schedule_cache_table(
     """Cache bytes of each schedule at each context length, one row per pair.
 
     Rows are ``{pattern, context_len, total_bytes, bytes_per_token, kv_layers,
-    state_layers}``. ``total_bytes`` is :meth:`DecoderLM.cache_bytes
-    <attnlab.models.decoder.DecoderLM.cache_bytes>` of a model built from ``cfg`` with the
-    pattern and ``n_layers`` layers (``dataclasses.replace``: the caller's config is not
-    changed, and an explicit ``layers`` list is dropped); ``kv_layers`` and ``state_layers``
-    count layers whose mixer class has ``cache_kind`` ``"kv"`` or ``"state"``, a ``"mixed"``
-    layer counting in both. Patterns are 8 symbols long and the 30M base model has 6 layers,
-    hence the ``n_layers`` override. ``cfg`` must already be buildable for every pattern, in
-    particular ``pattern_positional`` for recurrent layers.
+    state_layers}``. The bytes are those of one sequence's cache in ``dtype`` (batch 1), summed
+    over layers. A ``G`` (softmax attention) layer holds its K and V cache in ``dtype``:
+    ``2 * H_kv * d * T`` elements for ``T`` tokens, so it grows with the context. A ``D``
+    (delta-rule) layer holds its recurrent state in float32 whatever ``dtype`` is, plus the
+    short-convolution tails in ``dtype``; that is independent of ``T``. ``total_bytes`` is
+    :meth:`DecoderLM.cache_bytes <attnlab.models.decoder.DecoderLM.cache_bytes>` of a model
+    built from ``cfg`` with the pattern and ``n_layers`` layers (``dataclasses.replace``: the
+    caller's config is not changed, and an explicit ``layers`` list is dropped); ``kv_layers``
+    and ``state_layers`` count layers whose mixer class has ``cache_kind`` ``"kv"`` or
+    ``"state"``, a ``"mixed"`` layer counting in both. Patterns are 8 symbols long and the 30M
+    base model has 6 layers, hence the ``n_layers`` override. ``cfg`` must already be
+    buildable for every pattern, in particular ``pattern_positional`` for recurrent layers.
     """
     from attnlab.models.decoder import DecoderLM  # imported late: the decoder imports config
 
