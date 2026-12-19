@@ -83,5 +83,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `schedule_cache_table` / `scripts/schedule_cache_table.py`, which report the KV and
   recurrent-state bytes of each schedule per context length (pinned by hand-computed regression
   numbers).
+- RoPE length extension: position interpolation (`rope_pi`), NTK-aware scaling (`rope_ntk`),
+  dynamic NTK (`rope_dynamic_ntk`) and YaRN (`rope_yarn`, the per-dimension frequency ramp plus
+  the `0.1 ln(s) + 1` attention temperature), each a RoPE subclass, and
+  `extend_context(model, method, scale=..., original_len=...)`, which swaps them into a trained
+  model and updates its config so a saved checkpoint rebuilds the extended model. Dynamic NTK
+  caches rotated keys, so its cached decode differs from the full forward by design.
 
 [Unreleased]: https://github.com/sourav-dhar/attention-variants-lab/commits/main
