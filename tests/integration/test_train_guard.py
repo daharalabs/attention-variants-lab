@@ -59,6 +59,19 @@ class _Wrapper:
         return total, ce
 
 
+def _count_optimizer_steps(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Count calls of ``AdamW.step``: one element per call."""
+    steps: list[int] = []
+    real_step = torch.optim.AdamW.step
+
+    def counting_step(self: torch.optim.AdamW, *args: Any, **kwargs: Any) -> Any:
+        steps.append(1)
+        return real_step(self, *args, **kwargs)
+
+    monkeypatch.setattr(torch.optim.AdamW, "step", counting_step)
+    return steps
+
+
 def _install(monkeypatch: pytest.MonkeyPatch, wrapper: _Wrapper) -> None:
     monkeypatch.setattr("attnlab.train.loop.forward_loss", wrapper)
 
@@ -80,14 +93,7 @@ def test_nonfinite_grad_norm_raises_before_the_step(
     # call 3: the reported loss is finite, the gradients are not
     wrapper = _Wrapper({3: lambda total, ce: (ce * torch.tensor(float("inf")), ce)})
     _install(monkeypatch, wrapper)
-    steps: list[int] = []
-    real_step = torch.optim.AdamW.step
-
-    def counting_step(self: torch.optim.AdamW, *args: Any, **kwargs: Any) -> Any:
-        steps.append(1)
-        return real_step(self, *args, **kwargs)
-
-    monkeypatch.setattr(torch.optim.AdamW, "step", counting_step)
+    steps = _count_optimizer_steps(monkeypatch)
     with pytest.raises(RuntimeError, match=r"gradient norm is (inf|nan) at step 3"):
         train(_smoke(tmp_path))
     assert len(steps) == 2
@@ -98,8 +104,24 @@ def test_nonfinite_grad_norm_raises_without_clipping_too(
 ) -> None:
     wrapper = _Wrapper({2: lambda total, ce: (ce * torch.tensor(float("inf")), ce)})
     _install(monkeypatch, wrapper)
+    steps = _count_optimizer_steps(monkeypatch)
     with pytest.raises(RuntimeError, match=r"gradient norm is (inf|nan) at step 2"):
         train(_smoke(tmp_path, "optim.grad_clip=0"))
+    assert len(steps) == 1
+
+
+def test_error_says_the_update_was_not_applied(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    wrapper = _Wrapper({3: lambda total, ce: (total * float("nan"), ce * float("nan"))})
+    _install(monkeypatch, wrapper)
+    with pytest.raises(RuntimeError) as info:
+        train(_smoke(tmp_path))
+    message = str(info.value)
+    assert "update 3 was not applied" in message
+    assert "after 2 updates" in message
+    assert "optim.lr" in message
+    assert "optim.grad_clip" in message
 
 
 def test_error_names_the_last_checkpoint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -145,3 +167,27 @@ def test_interval_average_covers_a_short_last_window(
     assert history[1]["train_loss_avg"] == pytest.approx(statistics.fmean(wrapper.ce[0:3]))
     assert history[2]["train_loss_avg"] == pytest.approx(statistics.fmean(wrapper.ce[3:6]))
     assert history[3]["train_loss_avg"] == pytest.approx(wrapper.ce[6])
+
+
+def test_interval_average_with_grad_accum_is_the_mean_of_update_means(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    wrapper = _Wrapper()
+    _install(monkeypatch, wrapper)
+    cfg = _smoke(
+        tmp_path,
+        "train.grad_accum=3",
+        "data.batch_size=2",
+        "train.max_steps=8",
+        "train.eval_every=4",
+    )
+    metrics = json.loads(train(cfg).read_text(encoding="utf-8"))["metrics"]
+    history = metrics["history"]
+    assert [h["step"] for h in history] == [0, 4, 8]
+    assert wrapper.calls == 24  # 3 micro-batches per update
+    updates = [statistics.fmean(wrapper.ce[3 * u : 3 * u + 3]) for u in range(8)]
+    assert history[0]["train_loss"] == pytest.approx(updates[0])
+    assert history[1]["train_loss"] == pytest.approx(updates[3])
+    assert history[1]["train_loss_avg"] == pytest.approx(statistics.fmean(updates[0:4]))
+    assert history[2]["train_loss_avg"] == pytest.approx(statistics.fmean(updates[4:8]))
+    assert metrics["final_train_loss_avg"] == history[-1]["train_loss_avg"]
