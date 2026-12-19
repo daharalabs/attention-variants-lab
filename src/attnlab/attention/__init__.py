@@ -22,5 +22,7 @@ from attnlab.attention import (  # noqa: F401
     mla,
     registry,
     sliding_window,
+    sparse_transformer,
     streaming_sink,
+    topk,
 )

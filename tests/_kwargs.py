@@ -30,6 +30,9 @@ MIXER_TEST_KWARGS: dict[str, dict[str, Any]] = {
     "sliding_window": {"window": 4},
     "sliding_window_sink": {"window": 4},
     "streaming_sink": {"n_sink": 2, "window": 4},
+    "sparse_strided": {"stride": 4},
+    "sparse_fixed": {"stride": 4, "n_summary": 2},
+    "topk": {"k": 3},
 }
 
 

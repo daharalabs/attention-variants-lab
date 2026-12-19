@@ -134,6 +134,7 @@ class MHA(Mixer):
         if self.cache_unrotated_keys:
             keys = self.pos.rotate(keys, rot_k_pos)
         bias = self.pos.score_bias(q, rot_q_pos, rot_k_pos)
+        mask = self._refine_mask(q, keys, bias, mask)
         sink = self.sink_logit
         if self.pos.kind == "bias":
             out, weights = softmax_attention(
@@ -174,8 +175,24 @@ class MHA(Mixer):
         return keys, values, torch.arange(cache.length, device=k.device)
 
     def _mask(self, q_pos: Tensor, k_pos: Tensor) -> Tensor:
-        """Hook: bool ``[Tq, Tk]``, True where a query may read a key (default: causal)."""
+        """Hook: bool, True where a query may read a key (default: causal).
+
+        ``[Tq, Tk]``, or ``[H, Tq, Tk]`` for a pattern that differs per query head; it is
+        built from positions alone, so it cannot depend on the scores (see
+        :meth:`_refine_mask` for that).
+        """
         return build_mask(q_pos, k_pos)
+
+    def _refine_mask(self, q: Tensor, keys: Tensor, bias: Tensor | None, mask: Tensor) -> Tensor:
+        """Hook: narrow ``mask`` using the scores themselves; the default returns it unchanged.
+
+        Called with the final rotated ``q [B, H, Tq, d]``, ``keys [B, H_kv, Tk, d]``, the
+        positional ``bias`` (or ``None``) and the position-only ``mask`` from :meth:`_mask`.
+        A mixer whose selection of keys depends on the content (top-k) returns a bool mask
+        broadcastable to ``[B, H, Tq, Tk]`` that is a subset of ``mask``; softmax then runs
+        over the selected keys only.
+        """
+        return mask
 
     def _rotation_positions(
         self, q_pos: Tensor, k_pos: Tensor, cache: Cache | None
