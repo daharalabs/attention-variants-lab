@@ -1,0 +1,36 @@
+# The 30M-parameter base model of the lab (29.9M with tied GPT-2 embeddings).
+# Learning rate, batch size and schedule are starting values, tuned per experiment.
+# `mixer` and `positional` select the mechanism under test; everything else is held fixed.
+# Prepare the data first (scripts/prepare_fineweb_edu.py), then from the repository root:
+#   uv run python -m attnlab.train --config configs/base_30m.yaml --set model.mixer=gqa
+experiment: base_30m
+run: mha_rope_seed0
+seed: 0
+
+model:
+  d_model: 384
+  n_layers: 6
+  n_heads: 6
+  head_dim: 64
+  ffn_hidden: 1024
+  max_seq_len: 1024
+  mixer: mha
+  positional: rope
+
+data:
+  data_dir: data/fineweb_edu_100M
+  seq_len: 1024
+  batch_size: 16  # micro-batch; with grad_accum 2 an update sees 32 x 1024 tokens
+
+optim:
+  lr: 1e-3
+  warmup_steps: 100
+
+train:
+  max_steps: 3000  # about 98M tokens (3000 x 2 x 16 x 1024)
+  grad_accum: 2
+  eval_every: 250
+  eval_batches: 20
+  checkpoint_every: 1000
+  device: auto
+  precision: auto

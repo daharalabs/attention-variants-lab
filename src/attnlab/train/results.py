@@ -1,0 +1,172 @@
+"""The run-result JSON: what a run wrote, with provenance, and a validator for it.
+
+Every run ends by writing ``<results_dir>/<experiment>/<run>.json`` holding the full config,
+the seed, the git commit the code was at, and the metrics. The validator is the schema: it
+raises ``ValueError`` naming the first bad field, and the writer refuses to write a result
+that fails it, so a results file on disk is always well formed.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import torch
+
+from attnlab.train.config import RunConfig
+
+SCHEMA_VERSION = 1
+
+_UNKNOWN_GIT = {"commit": "unknown", "dirty": False}
+
+
+def git_info(repo: Path | None = None) -> dict[str, Any]:
+    """``{"commit": <full hash>, "dirty": <bool>}`` for the repository containing ``repo``.
+
+    ``repo`` defaults to the directory this package lives in. Outside a git repository, or
+    without git installed, it returns ``{"commit": "unknown", "dirty": False}``. ``dirty``
+    is true when tracked files differ from the commit or there are untracked files that are
+    not git-ignored, i.e. when the commit does not fully describe the code that ran.
+    """
+    cwd = Path(__file__).resolve().parent if repo is None else Path(repo)
+
+    def run(*args: str) -> str:
+        done = subprocess.run(
+            ["git", *args], cwd=cwd, check=True, capture_output=True, text=True, timeout=30
+        )
+        return done.stdout.strip()
+
+    try:
+        commit = run("rev-parse", "HEAD")
+        dirty = bool(run("status", "--porcelain"))
+    except (OSError, subprocess.SubprocessError):
+        return dict(_UNKNOWN_GIT)
+    return {"commit": commit, "dirty": dirty}
+
+
+def _is_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_float(value: Any) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
+def _is_iso8601(value: Any) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        datetime.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _check(obj: dict[str, Any], key: str, ok: Any, expected: str, where: str = "") -> Any:
+    """Return ``obj[key]`` if present and ``ok(value)``; otherwise raise naming ``where+key``."""
+    name = where + key
+    if key not in obj:
+        raise ValueError(f"run result is missing {name!r}")
+    if not ok(obj[key]):
+        raise ValueError(f"run result field {name!r} must be {expected}, got {obj[key]!r}")
+    return obj[key]
+
+
+def validate_run_result(obj: dict[str, Any]) -> None:
+    """Check a run-result dict against the schema; raise ``ValueError`` naming the first bad field.
+
+    Required top level: ``schema_version`` (int), ``experiment``, ``run``, ``git_commit``,
+    ``device``, ``torch_version`` (str), ``seed`` (int), ``git_dirty`` (bool), ``config``
+    (dict), ``started_at`` and ``finished_at`` (ISO 8601), ``metrics`` (dict). Required
+    metrics: ``final_train_loss``, ``final_val_loss``, ``train_tokens_per_s`` (numbers),
+    ``tokens_seen``, ``num_params`` (ints) and a non-empty ``history`` of
+    ``{step, train_loss, val_loss | None, lr}`` entries. Optional: ``metrics.peak_memory_bytes``
+    (int or ``None``) and ``checkpoint`` (str).
+    """
+    if not isinstance(obj, dict):
+        raise ValueError("run result must be a JSON object")
+    _check(obj, "schema_version", _is_int, "an integer")
+    for key in ("experiment", "run", "git_commit", "device", "torch_version"):
+        _check(obj, key, lambda v: isinstance(v, str), "a string")
+    _check(obj, "seed", _is_int, "an integer")
+    _check(obj, "git_dirty", lambda v: isinstance(v, bool), "true or false")
+    _check(obj, "config", lambda v: isinstance(v, dict), "an object")
+    for key in ("started_at", "finished_at"):
+        _check(obj, key, _is_iso8601, "an ISO 8601 timestamp")
+    if "checkpoint" in obj:
+        _check(obj, "checkpoint", lambda v: isinstance(v, str), "a string")
+    metrics = _check(obj, "metrics", lambda v: isinstance(v, dict), "an object")
+
+    for key in ("final_train_loss", "final_val_loss", "train_tokens_per_s"):
+        _check(metrics, key, _is_float, "a number", "metrics.")
+    for key in ("tokens_seen", "num_params"):
+        _check(metrics, key, _is_int, "an integer", "metrics.")
+    if "peak_memory_bytes" in metrics:
+        _check(
+            metrics,
+            "peak_memory_bytes",
+            lambda v: v is None or _is_int(v),
+            "an integer or null",
+            "metrics.",
+        )
+    history = _check(
+        metrics,
+        "history",
+        lambda v: isinstance(v, list) and len(v) > 0,
+        "a non-empty list",
+        "metrics.",
+    )
+    for i, entry in enumerate(history):
+        where = f"metrics.history[{i}]."
+        if not isinstance(entry, dict):
+            raise ValueError(f"run result field 'metrics.history[{i}]' must be an object")
+        _check(entry, "step", _is_int, "an integer", where)
+        _check(entry, "train_loss", _is_float, "a number", where)
+        _check(entry, "val_loss", lambda v: v is None or _is_float(v), "a number or null", where)
+        _check(entry, "lr", _is_float, "a number", where)
+
+
+def write_run_result(
+    cfg: RunConfig,
+    metrics: dict[str, Any],
+    *,
+    started_at: str,
+    finished_at: str,
+    device: str,
+    checkpoint: str | None = None,
+) -> Path:
+    """Validate and write ``<results_dir>/<experiment>/<run>.json``; return its path.
+
+    Adds the schema version, seed, git commit and dirty flag, torch version and the full
+    config to ``metrics`` and the timestamps. Nothing is written if validation fails.
+    """
+    obj: dict[str, Any] = {
+        "schema_version": SCHEMA_VERSION,
+        "experiment": cfg.experiment,
+        "run": cfg.run,
+        "seed": cfg.seed,
+        "git_commit": "",
+        "git_dirty": False,
+        "config": cfg.to_dict(),
+        "started_at": started_at,
+        "finished_at": finished_at,
+        "device": device,
+        "torch_version": torch.__version__,
+        "metrics": metrics,
+    }
+    git = git_info()
+    obj["git_commit"], obj["git_dirty"] = git["commit"], git["dirty"]
+    if checkpoint is not None:
+        obj["checkpoint"] = checkpoint
+    validate_run_result(obj)
+
+    path = Path(cfg.results_dir) / cfg.experiment / f"{cfg.run}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(obj, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+    return path
