@@ -69,14 +69,14 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     text = render(load_registry())
     if args.check:
-        if not OUT.exists() or OUT.read_text() != text:
+        if not OUT.exists() or OUT.read_text(encoding="utf-8") != text:
             print(
                 "knowledge_base/README.md is stale; run scripts/build_kb_index.py", file=sys.stderr
             )
             return 1
         print("knowledge_base/README.md is up to date")
         return 0
-    OUT.write_text(text)
+    OUT.write_text(text, encoding="utf-8")
     print(f"wrote {OUT.relative_to(ROOT)}")
     return 0
 

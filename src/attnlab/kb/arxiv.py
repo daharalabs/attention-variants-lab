@@ -7,6 +7,7 @@ wraps the network call and honours arXiv's API etiquette (batches of at most 50 
 
 from __future__ import annotations
 
+import http.client
 import re
 import time
 import unicodedata
@@ -17,6 +18,7 @@ import xml.etree.ElementTree as ET
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date
+from typing import Any
 
 API_URL = "https://export.arxiv.org/api/query"  # http:// 301-redirects here
 MAX_BATCH = 50
@@ -98,21 +100,31 @@ def build_url(ids: Sequence[str]) -> str:
     return f"{API_URL}?{query}"
 
 
-def http_get(url: str, *, timeout: float = 60.0, retries: int = 3) -> str:
-    """GET ``url`` as text, retrying 429/5xx and network errors with a growing pause."""
+def http_get(
+    url: str,
+    *,
+    timeout: float = 60.0,
+    retries: int = 3,
+    opener: Callable[..., Any] = urllib.request.urlopen,
+    sleep: Callable[[float], None] = time.sleep,
+) -> str:
+    """GET ``url`` as text, retrying 429/5xx and network errors with a growing pause.
+
+    ``opener`` and ``sleep`` are injectable for tests.
+    """
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     for attempt in range(retries + 1):
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
+            with opener(req, timeout=timeout) as resp:
                 return str(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             retryable = exc.code == 429 or exc.code >= 500
             if not retryable or attempt == retries:
                 raise
-        except (urllib.error.URLError, TimeoutError):
+        except (OSError, http.client.HTTPException):  # URLError, timeouts, resets, short reads
             if attempt == retries:
                 raise
-        time.sleep(MIN_DELAY_S * (attempt + 2))
+        sleep(MIN_DELAY_S * (attempt + 2))
     raise AssertionError("unreachable")  # pragma: no cover
 
 

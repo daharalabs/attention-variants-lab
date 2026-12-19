@@ -44,7 +44,7 @@ REQUIRED_FIELDS = (
 )
 
 #: New-style (``2104.09864``) or old-style (``hep-th/9901001``) arXiv identifier, no version.
-ARXIV_ID_RE = re.compile(r"^(?:\d{4}\.\d{4,5}|[a-z\-]+(?:\.[A-Z]{2})?/\d{7})$")
+ARXIV_ID_RE = re.compile(r"^(?:\d{4}\.\d{4,5}|[a-z\-]+(?:\.[A-Z]{2})?/\d{7})\Z")
 
 _KNOWN_FIELDS = frozenset(REQUIRED_FIELDS) | {"mechanism"}
 

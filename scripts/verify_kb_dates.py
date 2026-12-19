@@ -7,16 +7,18 @@ Usage::
     uv run python scripts/verify_kb_dates.py --offline    # registry validation only
     uv run python scripts/verify_kb_dates.py --json out.json
 
-Exit status: 0 all good, 1 a registry error or any mismatch, 2 the arXiv API was unreachable.
+Exit status: 0 all good, 1 a registry error or any mismatch, 2 the arXiv API was unreachable
+or returned something that could not be parsed.
 """
 
 from __future__ import annotations
 
 import argparse
 import difflib
+import http.client
 import json
 import sys
-import urllib.error
+import xml.etree.ElementTree as ET
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -40,6 +42,19 @@ class Row:
     api_title: str
     registry_first_author: str
     api_authors: list[str]
+
+
+def name_matches(registry_name: str, api_author: str) -> bool:
+    """True if the tokens of ``registry_name`` appear, whole and in order, in ``api_author``.
+
+    Whole tokens, not a substring test: the surname ``De`` must not match ``Alexander``. Both
+    sides are folded with :func:`normalise_name` (case, accents, punctuation).
+    """
+    want = normalise_name(registry_name).split()
+    have = normalise_name(api_author).split()
+    if not want:
+        return False
+    return any(have[i : i + len(want)] == want for i in range(len(have) - len(want) + 1))
 
 
 def compare(entry: Entry, record: ArxivRecord | None) -> Row:
@@ -69,9 +84,7 @@ def compare(entry: Entry, record: ArxivRecord | None) -> Row:
     ).ratio()
     if ratio < TITLE_THRESHOLD:
         problems.append(f"title ratio {ratio:.2f} < {TITLE_THRESHOLD}: API title {record.title!r}")
-    surname = normalise_name(entry.first_author)
-    folded = [normalise_name(a) for a in record.authors]
-    hits = [i for i, a in enumerate(folded) if surname and surname in a]
+    hits = [i for i, a in enumerate(record.authors) if name_matches(entry.first_author, a)]
     if not hits:
         problems.append(f"first_author {entry.first_author!r} not in API authors {record.authors}")
     elif hits[0] != 0:
@@ -131,8 +144,9 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         records = fetch_metadata(e.arxiv_id for e in with_id if e.arxiv_id)
-    except (urllib.error.URLError, TimeoutError) as exc:
-        print(f"could not reach the arXiv API: {exc}", file=sys.stderr)
+    except (OSError, http.client.HTTPException, ET.ParseError, ValueError) as exc:
+        # URLError/HTTPError/timeouts are OSErrors; ParseError and ValueError mean a malformed feed.
+        print(f"could not fetch or parse the arXiv API response: {exc!r}", file=sys.stderr)
         return 2
     rows = [compare(e, records.get(e.arxiv_id or "")) for e in with_id]
     print()
