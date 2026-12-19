@@ -41,7 +41,7 @@ import torch.nn.functional as F
 from torch import Tensor
 
 from attnlab.data.loader import TokenShardLoader
-from attnlab.data.shards import read_meta, verify_shards
+from attnlab.data.shards import meta_sha256, read_meta, verify_shards
 from attnlab.eval.metrics import validation_loss
 from attnlab.models.decoder import DecoderLM
 from attnlab.positional.extend import apply_transforms
@@ -270,6 +270,8 @@ def train(cfg: RunConfig) -> Path:
         "tokens_seen": tokens_seen,
         "train_tokens_per_s": tokens_seen / max(train_seconds, 1e-9),
         "num_params": model.num_params(),
+        "num_embedding_params": model.num_embedding_params(),
+        "num_non_embedding_params": model.num_non_embedding_params(),
         "peak_memory_bytes": (
             int(torch.cuda.max_memory_allocated(device)) if device.type == "cuda" else None
         ),
@@ -281,6 +283,7 @@ def train(cfg: RunConfig) -> Path:
         started_at=started_at,
         finished_at=_now(),
         device=str(device),
+        data_meta_sha256=meta_sha256(data_dir),
         checkpoint=str(final_path),
         git=git,
     )

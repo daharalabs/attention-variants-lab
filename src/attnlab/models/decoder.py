@@ -194,6 +194,29 @@ class DecoderLM(nn.Module):
         """Number of distinct parameters (the tied embedding counts once)."""
         return sum(p.numel() for p in self.parameters())
 
+    def num_embedding_params(self) -> int:
+        """Parameters that only look tokens or positions up: the token embedding plus any table.
+
+        The token embedding is tied to the output head, so it counts once. A positional scheme
+        the model adds to the embeddings (``kind == "additive"``, such as the learned table)
+        counts as embedding, as position embeddings do in the usual "non-embedding parameters"
+        figure. Relative-bias tables (T5, Shaw, ALiBi) act inside the layers, so they count as
+        non-embedding, like everything inside a block.
+        """
+        count = self.tok_emb.weight.numel()
+        for scheme in self.positionals.values():
+            assert isinstance(scheme, PositionalScheme)
+            if scheme.kind == "additive":
+                count += sum(p.numel() for p in scheme.parameters())
+        return count
+
+    def num_non_embedding_params(self) -> int:
+        """:meth:`num_params` minus :meth:`num_embedding_params`: the layers and final norm.
+
+        This is the count the "about 30M" model size refers to; results report both counts.
+        """
+        return self.num_params() - self.num_embedding_params()
+
     def replace_positional(self, old_name: str, new_scheme: PositionalScheme) -> None:
         """Swap the scheme named ``old_name`` for ``new_scheme`` in every layer using it.
 

@@ -8,9 +8,11 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 import torch
 
+from attnlab.data.shards import meta_sha256
 from attnlab.models.config import ModelConfig
 from attnlab.models.decoder import DecoderLM
 from attnlab.train.__main__ import main
@@ -62,6 +64,14 @@ def test_two_layer_model_loss_drops(tmp_path: Path) -> None:
     assert obj["seed"] == 0
     assert Path(obj["checkpoint"]).is_file()
     assert Path(obj["checkpoint"]) == tmp_path / "checkpoints" / "smoke" / "smoke" / "final.pt"
+    assert obj["schema_version"] == 2
+    assert obj["numpy_version"] == np.__version__
+    assert obj["data_meta_sha256"] == meta_sha256(FIXTURE)
+    assert (
+        metrics["num_embedding_params"] + metrics["num_non_embedding_params"]
+        == (metrics["num_params"])
+    )
+    assert metrics["num_embedding_params"] > 0
 
 
 def test_learning_rate_follows_the_schedule(tmp_path: Path) -> None:
