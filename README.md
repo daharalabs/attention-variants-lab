@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/sourav-dhar/attention-variants-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/sourav-dhar/attention-variants-lab/actions/workflows/ci.yml)
 
-Every major attention mechanism from 2017 to today, implemented from scratch in PyTorch and tested, laid out in the order the field invented them. Controlled GPU experiments that compare them are planned and in progress; none have run yet.
+Every major attention mechanism from 2017 to today, implemented from scratch in PyTorch and tested, with a [knowledge base](knowledge_base/README.md) that lays them out in the order the field invented them, each date checked against its primary source. Controlled GPU experiments that compare them are planned and in progress; none have run yet.
 
 ## Status
 
