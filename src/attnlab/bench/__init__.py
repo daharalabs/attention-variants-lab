@@ -1,1 +1,1 @@
-"""Benchmarks: throughput, latency and memory (including KV-cache size) per variant."""
+"""Benchmarks (planned): throughput, latency and cache size per variant. Empty for now."""
