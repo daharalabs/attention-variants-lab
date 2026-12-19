@@ -9,13 +9,16 @@ cosines at geometrically spaced frequencies, one sinusoid per pair of dimensions
     PE[p, 2i + 1] = cos(p / 10000 ** (2i / d_model))
 
 Low dimensions oscillate fast and separate neighbours; high dimensions oscillate slowly and
-separate distant positions. Token embeddings are first multiplied by ``sqrt(d_model)`` so the
-position vector does not drown them out (``embedding_scale``).
+separate distant positions. The paper multiplies the embedding weights by ``sqrt(d_model)``
+(Sec. 3.4, ``embedding_scale``); the usual reading is that this keeps the position vector from
+swamping the token embeddings.
 
 The cost it introduced: the signal enters once, at the bottom of the stack, so deep layers must
 carry it forward. Nothing tells the model what to do at positions it never trained on: the
 paper hoped the fixed form would extrapolate to longer sequences but did not test it, and later
-work found absolute encodings extrapolate poorly, which motivated relative and rotary schemes.
+work found it does not: Press et al. (arXiv:2108.12409) report that sinusoidal extrapolation
+stops working a few dozen tokens past the training length, which motivated relative, rotary and
+linear-bias schemes.
 
 Positions inside the table are looked up in the buffer ``pe``; positions past ``max_seq_len``
 are computed on the fly from the same formula, so there is no length limit.
@@ -73,7 +76,9 @@ class Sinusoidal(PositionalScheme):
         self.pe: Tensor
 
     def embed(self, positions: Tensor) -> Tensor:
-        """Rows ``[T, d_model]`` for ``positions [T]`` (any non-negative position works)."""
+        """Rows ``[T, d_model]`` for ``positions [T]``; any non-negative position works."""
+        if positions.numel() > 0 and int(positions.min()) < 0:
+            raise ValueError(f"negative position {int(positions.min())} is not defined")
         if positions.numel() == 0 or int(positions.max()) < self.max_seq_len:
             return self.pe[positions]
         return _sinusoid_table(positions, self.d_model).to(self.pe.device)

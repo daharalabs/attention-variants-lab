@@ -32,6 +32,11 @@ def _closed_form(positions: list[int], d_model: int) -> torch.Tensor:
     return out
 
 
+def test_sinusoidal_rejects_negative_positions():
+    with pytest.raises(ValueError, match="negative"):
+        _sinusoidal().embed(torch.tensor([-1, 0]))
+
+
 def test_sinusoidal_is_registered_as_additive():
     scheme = _sinusoidal()
     assert scheme.name == "sinusoidal" and scheme.kind == "additive"
