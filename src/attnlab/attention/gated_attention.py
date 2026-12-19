@@ -15,9 +15,11 @@ The cost it introduced: one extra ``d_model x (H * d)`` projection per layer
 is unchanged. The evidence comes from the authors' own ablation grid on pre-norm decoder-only
 models.
 
-Mechanism, the paper's G1 position: after attention (SDPA) and before the output projection,
-multiply the per-head attention output ``Y`` elementwise by a sigmoid gate computed from the
-layer input ``X`` (the hidden state after pre-normalisation, which is what a mixer receives)::
+Mechanism, the paper's G1 position: the gate sits "following the Scaled Dot Product Attention
+(SDPA) outputs (G1)", so after attention and before the output projection. It multiplies the
+per-head attention output ``Y`` elementwise by a sigmoid gate computed from ``X``; the paper's
+footnote says "We adopt the hidden states after pre-normalization as X", which is what a mixer
+receives::
 
     Y' = Y * sigmoid(X W_theta)        W_theta: d_model -> H * d, no bias
 
@@ -26,8 +28,8 @@ The gate is head-specific (every head has its own ``d`` columns of ``W_theta``),
 token's own hidden state). With ``W_theta = 0`` every gate is 0.5, so the output is exactly
 half of the ungated layer's.
 
-The sigmoid is computed in float32 and cast back to the activation dtype, so a bf16 model does
-not round the gate.
+The sigmoid is computed in at least float32 and cast back to the activation dtype, so a bf16
+model does not round the gate and a float64 model keeps it exact.
 
 Implementation: the gate is the ``output_gate`` option of :class:`~attnlab.attention.mha.MHA`
 (parameter ``W_gate``); this class registers the mixer with the option on and inherits
