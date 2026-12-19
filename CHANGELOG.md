@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   state, sparse) and a matrix-flow diagram of one attention layer. Each comes in a light and a
   dark variant. The `figures` dependency group (matplotlib, pillow) is separate from the
   runtime dependencies.
+- Evaluation: `attnlab.eval.recall` with `mqar_accuracy` (argmax accuracy over the labelled answer
+  positions of any MQAR batches) and `passkey_accuracy` (greedy passkey retrieval per length and
+  needle depth, exact token match); `attnlab.data.synthetic.MQARBatches` serves MQAR training and
+  validation batches as a pure function of `(seed, step)` (#39).
 ### Changed
 
 - Data: `scripts/prepare_fineweb_edu.py` reads FineWeb-Edu at a pinned dataset commit and records
