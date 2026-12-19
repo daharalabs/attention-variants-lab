@@ -9,6 +9,8 @@ added to the list below as they land.
 
 from attnlab.positional import (  # noqa: F401
     base,
+    learned,
     registry,
     rope,
+    sinusoidal,
 )
