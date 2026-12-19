@@ -345,6 +345,27 @@ def test_yarn_temperature_on_mla_scales_only_the_decoupled_rotary_term(
 ROTARY_MIXERS = [n for n in mixer_names() if "rotary" in mixer_class(n).accepts]
 
 
+def _rotary_mixer_model(name: str, method: str, **overrides: Any) -> DecoderLM:
+    """A model of mixer ``name``, wide enough in the head for ``method`` to be defined.
+
+    A mixer that rotates a slice of the head (CSA's partial RoPE, ``rope_dim``) is too narrow
+    for NTK-aware scaling at the test's ``head_dim`` of 8 (the slice is 2 wide; NTK needs a
+    rotary width of at least 4), so that one case is built at ``head_dim`` 32 (a slice of 4).
+    """
+    fields: dict[str, Any] = {
+        "mixer": name,
+        "mixer_kwargs": MIXER_TEST_KWARGS[name],
+        "n_kv_heads": 2,
+        "init_std": 0.1,  # larger weights so the logits are not tiny
+        **overrides,
+    }
+    model = _model(**fields)
+    rope_width = getattr(model.block_list[0].mixer, "rope_dim", None)
+    if method == "ntk" and rope_width is not None and rope_width < 4 and "head_dim" not in fields:
+        return _model(**fields, head_dim=32)
+    return model
+
+
 @pytest.mark.parametrize("method", ["pi", "ntk", "yarn"])
 @pytest.mark.parametrize("name", ROTARY_MIXERS)
 def test_extended_rope_cached_decode_equals_full_forward_on_every_rotary_mixer(
@@ -354,18 +375,7 @@ def test_extended_rope_cached_decode_equals_full_forward_on_every_rotary_mixer(
     # every mixer with plain rope; this pairs them. T = 13 is past original_len = 8, so the
     # extension is active. (Dynamic NTK is left out: its decode differs from the full forward
     # by design, see test_dynamic_ntk_cached_decode_is_inconsistent_by_design.)
-    model = _model(
-        mixer=name,
-        mixer_kwargs=MIXER_TEST_KWARGS[name],
-        n_kv_heads=2,
-        init_std=0.1,  # larger weights so the logits are not tiny
-    )
-    # A mixer that rotates a slice of the head (CSA's partial RoPE, ``rope_dim``) can be too
-    # narrow for NTK-aware scaling, which needs a rotary width of at least 4; at the test's
-    # head_dim of 8 that slice is 2 wide (the paper's is 64).
-    rope_width = getattr(model.block_list[0].mixer, "rope_dim", None)
-    if method == "ntk" and rope_width is not None and rope_width < 4:
-        pytest.skip(f"{name} rotates a slice {rope_width} wide at this head size; NTK needs >= 4")
+    model = _rotary_mixer_model(name, method)
     extend_context(model, method, scale=2.0, original_len=8)  # type: ignore[arg-type]
     idx = torch.randint(0, 64, (2, 13), generator=torch.Generator().manual_seed(1))
     with torch.no_grad():
@@ -374,3 +384,13 @@ def test_extended_rope_cached_decode_equals_full_forward_on_every_rotary_mixer(
         steps = torch.cat([model(idx[:, i : i + 1], caches=caches).logits for i in range(13)], 1)
     assert bool(torch.isfinite(full).all())
     torch.testing.assert_close(steps, full, atol=1e-4, rtol=1e-4)
+
+
+def test_csa_ntk_rejects_narrow_rotary_slice():
+    # CSA rotates a slice of ``2 * max(1, head_dim // 16)`` dims: 2 at head_dim 8, below the
+    # width of 4 that NTK-aware scaling needs. The error is clear (not a silent division by zero);
+    # it surfaces at the first forward.
+    model = _model(mixer="csa", mixer_kwargs=MIXER_TEST_KWARGS["csa"], n_kv_heads=2)
+    extend_context(model, "ntk", scale=2.0, original_len=8)
+    with pytest.raises(ValueError, match="rotary width"), torch.no_grad():
+        model(torch.randint(0, 64, (1, 13)))
