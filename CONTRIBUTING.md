@@ -23,7 +23,12 @@ make lint test    # must pass before you open a PR
 | `uv sync --all-groups` | Default PyPI wheel (CUDA build on Linux, CPU/MPS on macOS) | Local development, GPU boxes |
 | `uv sync --all-groups --extra cpu` | Small CPU-only wheel from the PyTorch CPU index | CI and CPU-only machines |
 | `uv sync --all-groups --extra gpu` | Default PyPI wheel plus `flash-linear-attention` (CUDA only) | Running the Triton kernels |
-| `uv sync --all-groups --extra modal` | Default PyPI wheel plus the Modal client | Launching GPU experiments |
+| `uv sync --all-groups --extra modal` | Default PyPI wheel plus the Modal client | Launching GPU experiments with [`scripts/modal_train.py`](scripts/modal_train.py) |
+
+Before a paid Modal run, calibrate: `modal_train.py --calibrate` trains about 200 steps and
+reports tokens per second and the projected cost of the token budget. Every paid run, the
+calibration included, is priced first and waits for the owner's approval. The tests use a fake
+`modal` package and never start a container.
 
 The `cpu` and `gpu` extras are mutually exclusive. None of the extras is needed to run the test
 suite. Pass flags through the Makefile with `make setup SYNC_ARGS="--extra cpu"`. Keep

@@ -31,6 +31,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   step 0) and `metrics.device_name` records the CUDA device, both required in the results JSON.
   The new `attnlab.train.calibrate` turns a short run into steady tokens per second and a
   projected cost for a token budget, at the Modal H100 price from the design doc (#54).
+- `scripts/modal_train.py`: runs a config on one Modal H100 with a volume for data, results and
+  checkpoints. Retries resume from the latest checkpoint with identical arguments and one pinned
+  commit; a dirty tree, a config typo, a local `init_from` or an existing local result is refused
+  before any remote call; `--calibrate` runs about 200 steps and reports tokens per second and
+  the projected cost of a token budget. It is tested on CPU with a fake `modal` package (#54).
 ### Changed
 
 - Evaluation: `validation_loss` now averages over labelled positions only (targets of `-100` are

@@ -1,0 +1,222 @@
+"""Run ``attnlab.train`` on one cloud GPU with Modal; ``--calibrate`` measures its speed first.
+
+One Modal Volume, ``attnlab``, is mounted at ``/vol``; the data, the results and the checkpoints
+all live on it::
+
+    /vol/data/<dataset>/       token shards (uploaded once, by hand)
+    /vol/results/<experiment>/<run>.json
+    /vol/checkpoints/<experiment>/<run>/step_<n>.pt, final.pt
+
+The launcher (``main``, which runs on your machine) refuses a bad launch before anything is
+billed: a working tree with uncommitted changes, a config key that does not exist, an
+``init_from`` path that is not on the volume, a local result file that already exists. Then
+the training function (``train_remote``) runs on one H100. Its result JSON comes back and is
+written to the local ``results/`` tree, where an experiment branch can commit it.
+
+Preemption and retries. The function is retried twice (``modal.Retries``) and every remote run
+sets ``resume_from=latest``, so a retry continues from the last checkpoint the volume holds.
+For that to work, every retry must receive the very same arguments: the launcher builds the
+config text, the override list and the git commit *once*, and Modal re-sends them unchanged.
+The paths and ``train.keep_last_checkpoints`` are inside them, which matters because a resumed
+run refuses a config that differs from its checkpoint's; the commit is passed in because the
+container has no ``.git``. The volume is committed after every checkpoint and at the end, so
+what a retry finds is what the last attempt saved.
+
+Commands, from the repository root (Modal reads ``pyproject.toml`` and ``uv.lock`` from the
+current directory to build the image). Set up once with ``uv sync --all-groups --extra modal``
+and ``uv run modal setup``::
+
+    # 1. upload the data once (the destination directory is created by the copy)
+    uv run --extra modal modal volume put attnlab data/fineweb_edu_100M /data/fineweb_edu_100M
+
+    # 2. calibrate: about 200 steps, then tokens per second and the projected cost
+    uv run --extra modal modal run scripts/modal_train.py --config configs/e1_base.yaml --calibrate
+
+    # 3. train (config keys can be overridden, separated by spaces)
+    uv run --extra modal modal run scripts/modal_train.py --config configs/e1_base.yaml \\
+        --overrides "model.mixer=gqa model.n_kv_heads=2 run=gqa_rope_seed0"
+
+Rules.
+
+* Every paid run, the calibration included, waits for the owner's approval of its price. This
+  script never decides that; it is only the thing that is run after the approval.
+* Never set a mixer ``impl`` (``--overrides model.impl=...``) for a throughput comparison: every
+  softmax-family arm runs ``impl=reference`` so the speed columns compare the same softmax. The
+  result records ``metrics.softmax_impls`` and the calibration report repeats it.
+* Remote paths win: ``data.data_dir``, ``results_dir``, ``checkpoint_dir``, ``resume_from`` and
+  ``train.device`` are set last and replace whatever was passed for them.
+* ``--allow-dirty`` runs an uncommitted tree anyway (for a smoke test only); the result then
+  records ``git_dirty: true``, and the commit it names does not describe the code that ran.
+* A run name can be used once per volume: the result file on the volume is never overwritten, so
+  a second calibration needs ``--overrides "run=<another name>"``.
+"""
+
+import json
+import posixpath
+import tempfile
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any
+
+import modal
+
+from attnlab.train.calibrate import (
+    calibration_overrides,
+    project_cost,
+    steady_tokens_per_s,
+)
+from attnlab.train.config import RunConfig, load_config
+from attnlab.train.loop import train
+from attnlab.train.results import git_info, validate_run_result
+
+APP_NAME = "attnlab"
+VOLUME_NAME = "attnlab"
+MOUNT = "/vol"
+GPU = "H100"  # the GPU the price in attnlab.train.calibrate is for
+REMOTE_DEVICE = "cuda"
+
+app = modal.App(APP_NAME)
+volume = modal.Volume.from_name(VOLUME_NAME, create_if_missing=True)
+
+# The locked dependencies (uv.lock), without the dev group, then this repository's package.
+image = (
+    modal.Image.debian_slim(python_version="3.12")
+    .uv_sync(extra_options="--no-dev")
+    .add_local_python_source("attnlab")
+)
+
+
+def remote_overrides(data: str, mount: str = MOUNT) -> list[str]:
+    """The overrides that put every path of a remote run on the volume mounted at ``mount``.
+
+    ``data`` is the name of a dataset directory under ``<mount>/data``. ``resume_from=latest``
+    makes a retried run continue from its newest checkpoint (a fresh start when there is none).
+    """
+    if not data or data in (".", "..") or "/" in data or "\\" in data:
+        raise ValueError(f"data must be the name of a directory under {mount}/data, got {data!r}")
+    return [
+        f"data.data_dir={mount}/data/{data}",
+        f"results_dir={mount}/results",
+        f"checkpoint_dir={mount}/checkpoints",
+        "resume_from=latest",
+        f"train.device={REMOTE_DEVICE}",
+    ]
+
+
+@app.function(
+    image=image,
+    gpu=GPU,
+    volumes={MOUNT: volume},
+    timeout=4 * 3600,
+    retries=modal.Retries(max_retries=2, initial_delay=10.0),
+)
+def train_remote(config_yaml: str, overrides: list[str], git: dict[str, Any]) -> dict[str, Any]:
+    """Train the run ``config_yaml`` + ``overrides`` describe and return its result JSON.
+
+    ``git`` is the commit the launcher read; the container has no ``.git``. The volume is
+    committed after every checkpoint (so a retry finds it) and once more at the end.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        config_path = Path(tmp) / "config.yaml"
+        config_path.write_text(config_yaml, encoding="utf-8")
+        cfg = load_config(config_path, overrides)
+
+    def commit_volume(_: Path) -> None:
+        volume.commit()
+
+    result = train(cfg, on_checkpoint=commit_volume, git=git)
+    volume.commit()
+    obj: dict[str, Any] = json.loads(result.read_text(encoding="utf-8"))
+    return obj
+
+
+def _on_volume(path: str) -> bool:
+    """Whether ``path`` is inside the volume's mount point (``..`` segments resolved)."""
+    return posixpath.normpath(path).startswith(posixpath.normpath(MOUNT) + "/")
+
+
+def _local_result(cfg: RunConfig, results_root: str) -> Path:
+    return Path(results_root) / "results" / cfg.experiment / f"{cfg.run}.json"
+
+
+def check_launch(config: str, overrides: list[str], results_root: str) -> RunConfig:
+    """Everything that can be refused without a remote call; returns the parsed config.
+
+    ``load_config`` raises ``ValueError`` for an unknown key, a wrong type or a missing
+    required key; ``init_from`` must be a path on the volume (a local checkpoint does not exist
+    in the container); and the local result file must not exist yet, so the run is not paid
+    for only to be refused when its result comes back.
+    """
+    cfg = load_config(Path(config), overrides)
+    if cfg.init_from is not None and not _on_volume(cfg.init_from):
+        raise ValueError(
+            f"init_from={cfg.init_from!r} is not on the volume: the remote run cannot see local "
+            f"files. Upload the checkpoint to the volume and pass a path under {MOUNT}/"
+        )
+    target = _local_result(cfg, results_root)
+    if target.exists():
+        raise FileExistsError(
+            f"result file {target} already exists and would be overwritten; "
+            "choose a different run name (or remove the file if the old run is disposable)"
+        )
+    return cfg
+
+
+@app.local_entrypoint()
+def main(
+    config: str,
+    overrides: str = "",
+    data: str = "fineweb_edu_100M",
+    calibrate: bool = False,
+    calibrate_steps: int = 200,
+    token_budget: int = 100_000_000,
+    allow_dirty: bool = False,
+    results_root: str = ".",
+) -> dict[str, Any]:
+    """Launch one remote run (or a calibration) and write its result under ``results_root``.
+
+    ``overrides`` is a space-separated list of ``dotted.key=value`` config overrides. With
+    ``calibrate`` the run is shortened to ``calibrate_steps`` updates and renamed
+    ``<run>_calibrate``, and the return value is a report: steady tokens per second, the
+    projected training cost of ``token_budget`` tokens, the softmax implementations and the
+    GPU's name. The projection covers training time only; container start-up, evaluation and
+    checkpointing are not in it.
+    """
+    config_yaml = Path(config).read_text(encoding="utf-8")
+    git = git_info()
+    if git["commit"] == "unknown":
+        raise ValueError("cannot pin a commit: this is not a git checkout (git rev-parse failed)")
+    if git["dirty"] and not allow_dirty:
+        raise ValueError(
+            "the working tree has uncommitted changes, so the commit would not describe the code "
+            "that runs. Commit them, or pass --allow-dirty for a smoke test"
+        )
+
+    chosen = overrides.split()
+    if calibrate:
+        run = load_config(Path(config), chosen).run
+        chosen += calibration_overrides(run, calibrate_steps)
+    chosen += remote_overrides(data, MOUNT)  # last, so the remote paths win
+    cfg = check_launch(config, chosen, results_root)
+
+    result = train_remote.remote(config_yaml, chosen, git)
+
+    validate_run_result(result)
+    target = _local_result(cfg, results_root)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with target.open("x", encoding="utf-8") as handle:  # "x": never overwrite
+        handle.write(json.dumps(result, indent=2, allow_nan=False) + "\n")
+    print(f"result written to {target}")
+
+    if not calibrate:
+        return result
+    tokens_per_s = steady_tokens_per_s(result, skip_steps=calibrate_steps // 4)
+    report = {
+        "tokens_per_s": tokens_per_s,
+        "projected": asdict(project_cost(token_budget, tokens_per_s)),
+        "softmax_impls": result["metrics"]["softmax_impls"],
+        "device_name": result["metrics"]["device_name"],
+        "excludes": ["container start-up", "evaluation", "checkpointing"],
+    }
+    print(json.dumps(report, indent=2))
+    return report
