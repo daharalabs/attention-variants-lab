@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- README figures, generated from the repository's own mixers, caches and knowledge-base
+  registry by `scripts/make_figures.py` (`make figures`): a hero animation of the allowed-key
+  matrices, a launch-date timeline, one decode animation per family (softmax, latent, window,
+  state, sparse) and a matrix-flow diagram of one attention layer. Each comes in a light and a
+  dark variant. The `figures` dependency group (matplotlib, pillow) is separate from the
+  runtime dependencies.
+
 ## [0.2.0] - 2026-12-19
 
 v0.1.0 (the scaffold and the knowledge base) was never tagged, so the first release, v0.2.0,

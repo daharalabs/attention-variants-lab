@@ -2,7 +2,81 @@
 
 [![CI](https://github.com/sourav-dhar/attention-variants-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/sourav-dhar/attention-variants-lab/actions/workflows/ci.yml)
 
-Every major attention mechanism from 2017 to today, implemented from scratch in PyTorch and tested, with a [knowledge base](knowledge_base/README.md) that lays them out in the order the field invented them, each date checked against its primary source. Controlled GPU experiments that compare them are planned and in progress; none have run yet.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/hero-dark.gif">
+    <img alt="A 16 by 16 grid of queries against keys that changes shape from one attention mechanism to the next, in launch order: full causal attention (2017), Sparse Transformer, top-k, a fixed-size state tile for linear attention, sliding window, StreamingLLM, NSA, MoBA, DSA and CSA. Each frame names the mechanism, its year and its trade-off." src="assets/readme/hero-light.gif" width="800">
+  </picture>
+</p>
+
+Every major attention mechanism from 2017 to today, implemented from scratch in PyTorch and tested, with a [knowledge base](knowledge_base/README.md) that lays them out in the order the field invented them, each date checked against its primary source. Each mixer is a short, readable reference with a decode cache whose size is checked against its formula, so you can see what a mechanism reads, what it keeps in memory and what it gives up. Controlled GPU experiments that compare them are planned and in progress; none have run yet.
+
+<sub>The grids above are the allowed-key matrices of this repo's own mixers on a 16-token input, shown in launch order; the years come from the knowledge-base registry.</sub>
+
+## The field, by launch date
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/timeline-dark.svg">
+  <img alt="A timeline from 2017 to 2026 of the mechanisms implemented in this lab, coloured by family, with positional schemes below the axis. Bands show what the field was optimising: exactness, decode memory, length, the return of recurrent state, sparsity and compression." src="assets/readme/timeline-light.svg" width="100%">
+</picture>
+
+## How the families differ
+
+The five animations below send one token at a time through the real mixers and caches, and print the live tensor shapes. Sizes are for the 30M base model (6 query heads of size 64) in bfloat16.
+
+### Softmax: the cache grows
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/family-softmax-dark.gif">
+  <img alt="The KV cache of MHA, GQA and MQA growing by one row per token, with rows coloured by key/value head." src="assets/readme/family-softmax-light.gif" width="800">
+</picture>
+
+Softmax attention keeps a key and a value for every past token, so its cache grows by one row per token and every later query reads all of it. Sharing key/value heads shrinks each row: 1,536 bytes per token and layer for MHA, 512 for GQA with two KV heads, 256 for MQA.
+
+### Latent: cache a compressed vector
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/family-latent-dark.gif">
+  <img alt="MHA caches keys and values for six heads while MLA caches one latent plus a shared rotary key, 576 bytes against 1,536 per token." src="assets/readme/family-latent-light.gif" width="800">
+</picture>
+
+MLA keeps every head distinct but caches one compressed latent plus one shared rotary key per token: 576 bytes against 1,536 for MHA at these shapes. The per-head keys and values are rebuilt from the latent when needed, so the saving is in the cache and not in the compute.
+
+### Window: a ring buffer that wraps
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/family-window-dark.gif">
+  <img alt="A sliding-window ring buffer overwriting its oldest slot as tokens arrive, next to StreamingLLM with four pinned sink slots." src="assets/readme/family-window-light.gif" width="800">
+</picture>
+
+A sliding window reads only the last W keys, so its cache is a ring buffer that stops growing once it is full, at the cost of everything older. StreamingLLM pins the first few tokens as sinks next to the window, which keeps attention stable on a long stream but still forgets what fell out.
+
+### State: a fixed matrix
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/family-state-dark.gif">
+  <img alt="Additive linear attention adds a repeated key's value to its state row, giving 95, while the delta rule overwrites it and reads 55." src="assets/readme/family-state-light.gif" width="800">
+</picture>
+
+Linear attention, GLA, DeltaNet and KDA fold the past into one fixed-size state that each token updates in place, so decode memory does not grow. Additive updates pile up (40, then 55 under the same key reads 95); the delta rule subtracts what the state already predicts and overwrites (it reads 55). The numbers come from the repo's own delta-rule test.
+
+### Sparse: score the blocks, read the best
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/family-sparse-dark.gif">
+  <img alt="MoBA scores key blocks with a mean-pooled gate and NSA ranks them by its compressed branch; each query reads only the chosen blocks." src="assets/readme/family-sparse-light.gif" width="800">
+</picture>
+
+MoBA, NSA, DSA and CSA let the content choose what each query reads: a block gate, a compressed branch or an indexer scores candidates and only the best are attended. The picture uses random seed-0 weights, so it shows the rule at work, not what a trained model would pick; the decode cache of MoBA, NSA and DSA does not shrink, because a later query may need any earlier key.
+
+## One layer, step by step
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/matrix-flow-dark.svg">
+  <img alt="The path of a token through one attention layer: x, the projections W_q, W_k and W_v, Q, K and V with their shapes, scores, mask, softmax, the weighted sum with V, merging heads and W_o. Callouts show where GQA, MLA, sliding-window and sparse masks, key-selecting mechanisms and linear state change the picture." src="assets/readme/matrix-flow-light.svg" width="100%">
+</picture>
+
+Figures are generated by `make figures` from this repo's own code and registry (`scripts/make_figures.py`), so they can be regenerated at any time. The `figures` dependency group holds the two extra packages it needs.
 
 ## Status
 
@@ -86,6 +160,7 @@ make lint         # ruff check + format check
 make typecheck    # mypy
 make test         # unit + integration + regression tests
 make cov          # tests with a coverage report
+make figures      # regenerate the README figures (needs the figures dependency group)
 make help         # list every target
 ```
 
