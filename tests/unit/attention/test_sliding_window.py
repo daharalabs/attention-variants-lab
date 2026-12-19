@@ -250,3 +250,36 @@ def test_positional_bias_scheme_matches_naive_window_and_ring_decode(
     torch.testing.assert_close(full, expected, atol=1e-10, rtol=0)
     torch.testing.assert_close(mixed, full, atol=1e-10, rtol=0)
     assert "bias" in SlidingWindow.accepts
+
+
+@pytest.mark.parametrize("qk_norm", [False, True])
+def test_sdpa_fast_path_matches_reference(make_mixer: MakeMixer, qk_norm: bool):
+    """The fused kernel gets the ring mask: full forward, and ring decode past the window."""
+    ref = _sw(make_mixer("sliding_window", window=4, qk_norm=qk_norm)).double()
+    fast = _sw(make_mixer("sliding_window", window=4, qk_norm=qk_norm, impl="sdpa")).double()
+    fast.load_state_dict(ref.state_dict())
+    x = torch.randn(2, 13, 32, dtype=torch.float64)
+    with torch.no_grad():
+        expected, _ = ref(x, torch.arange(13))
+        full, _ = fast(x, torch.arange(13))
+        stepped, _ = _decode(fast, x, 6)
+    torch.testing.assert_close(full, expected, atol=1e-10, rtol=0)
+    torch.testing.assert_close(stepped, expected, atol=1e-10, rtol=0)
+
+
+@pytest.mark.parametrize("name", ["sliding_window", "sliding_window_sink"])
+def test_qk_norm_decode_matches_full_and_changes_output(make_mixer: MakeMixer, name: str):
+    plain = _sw(make_mixer(name, window=4)).double()
+    mixer = _sw(make_mixer(name, window=4, qk_norm=True)).double()
+    x = torch.randn(2, 13, 32, dtype=torch.float64) * 5
+    with torch.no_grad():
+        full, _ = mixer(x, torch.arange(13))
+        stepped, cache = _decode(mixer, x, 6)
+        unnormalised, _ = plain(x, torch.arange(13))
+    torch.testing.assert_close(stepped, full, atol=1e-10, rtol=0)
+    assert not torch.allclose(full, unnormalised)
+    # Keys are normalised before they are rotated and cached, so each cached head vector has
+    # unit RMS (the gain starts at 1).
+    assert isinstance(cache, RingKVCache) and cache.k is not None
+    rms = cache.k.pow(2).mean(dim=-1).sqrt()
+    torch.testing.assert_close(rms, torch.ones_like(rms), atol=1e-4, rtol=0)

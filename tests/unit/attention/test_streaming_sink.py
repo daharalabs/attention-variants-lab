@@ -238,3 +238,38 @@ def test_rejects_invalid_sizes(tiny_mixer_cfg: MixerConfig, kwargs: dict[str, in
     pos = NoPE(d_model=32, n_heads=4, head_dim=8, max_seq_len=64)
     with pytest.raises(ValueError, match=r"n_sink|window"):
         build_mixer("streaming_sink", tiny_mixer_cfg, pos, 0, **kwargs)
+
+
+@pytest.mark.parametrize("qk_norm", [False, True])
+def test_sdpa_fast_path_matches_reference(make_mixer: MakeMixer, qk_norm: bool):
+    """The fused kernel gets the sink-plus-window mask, with the sink/ring cache layout."""
+    kwargs = {"n_sink": 2, "window": 4, "qk_norm": qk_norm}
+    ref = _ss(make_mixer("streaming_sink", **kwargs)).double()
+    fast = _ss(make_mixer("streaming_sink", impl="sdpa", **kwargs)).double()
+    fast.load_state_dict(ref.state_dict())
+    x = torch.randn(2, 13, 32, dtype=torch.float64)
+    with torch.no_grad():
+        expected, _ = ref(x, torch.arange(13))
+        full, _ = fast(x, torch.arange(13))
+        for n_prefill in (0, 1, 5):  # before, inside and beyond the sink boundary
+            stepped, _ = _decode(fast, x, n_prefill)
+            torch.testing.assert_close(stepped, expected, atol=1e-10, rtol=0)
+    torch.testing.assert_close(full, expected, atol=1e-10, rtol=0)
+
+
+def test_qk_norm_decode_matches_full_and_changes_output(make_mixer: MakeMixer):
+    plain = _ss(make_mixer("streaming_sink", n_sink=2, window=4)).double()
+    mixer = _ss(make_mixer("streaming_sink", n_sink=2, window=4, qk_norm=True)).double()
+    x = torch.randn(2, 13, 32, dtype=torch.float64) * 5
+    with torch.no_grad():
+        full, _ = mixer(x, torch.arange(13))
+        stepped, cache = _decode(mixer, x, 5)
+        unnormalised, _ = plain(x, torch.arange(13))
+    torch.testing.assert_close(stepped, full, atol=1e-10, rtol=0)
+    assert not torch.allclose(full, unnormalised)
+    # The cache holds the normalised, un-rotated keys: unit RMS in the sinks and in the ring.
+    assert isinstance(cache, CompositeCache)
+    for part in cache.parts.values():
+        assert isinstance(part, KVCache | RingKVCache) and part.k is not None
+        rms = part.k.pow(2).mean(dim=-1).sqrt()
+        torch.testing.assert_close(rms, torch.ones_like(rms), atol=1e-4, rtol=0)
