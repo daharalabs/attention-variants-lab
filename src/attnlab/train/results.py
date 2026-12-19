@@ -15,11 +15,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import torch
 
 from attnlab.train.config import RunConfig
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 _UNKNOWN_GIT = {"commit": "unknown", "dirty": False}
 
@@ -100,18 +101,21 @@ def validate_run_result(obj: dict[str, Any]) -> None:
     """Check a run-result dict against the schema; raise ``ValueError`` naming the first bad field.
 
     Required top level: ``schema_version`` (int), ``experiment``, ``run``, ``git_commit``,
-    ``device``, ``torch_version`` (str), ``seed`` (int), ``git_dirty`` (bool), ``config``
+    ``device``, ``torch_version``, ``numpy_version`` (str), ``seed`` (int), ``git_dirty``
+    (bool), ``data_meta_sha256`` (str, or ``None`` when the run had no shard data), ``config``
     (dict), ``started_at`` and ``finished_at`` (ISO 8601), ``metrics`` (dict). Required
     metrics: ``final_train_loss``, ``final_val_loss``, ``train_tokens_per_s`` (numbers),
-    ``tokens_seen``, ``num_params`` (ints) and a non-empty ``history`` of
+    ``tokens_seen``, ``num_params`` (the total), ``num_embedding_params`` and
+    ``num_non_embedding_params`` (ints) and a non-empty ``history`` of
     ``{step, train_loss, val_loss | None, lr}`` entries. Optional: ``metrics.peak_memory_bytes``
     (int or ``None``) and ``checkpoint`` (str).
     """
     if not isinstance(obj, dict):
         raise ValueError("run result must be a JSON object")
     _check(obj, "schema_version", _is_int, "an integer")
-    for key in ("experiment", "run", "git_commit", "device", "torch_version"):
+    for key in ("experiment", "run", "git_commit", "device", "torch_version", "numpy_version"):
         _check(obj, key, lambda v: isinstance(v, str), "a string")
+    _check(obj, "data_meta_sha256", lambda v: v is None or isinstance(v, str), "a string or null")
     _check(obj, "seed", _is_int, "an integer")
     _check(obj, "git_dirty", lambda v: isinstance(v, bool), "true or false")
     _check(obj, "config", lambda v: isinstance(v, dict), "an object")
@@ -123,7 +127,7 @@ def validate_run_result(obj: dict[str, Any]) -> None:
 
     for key in ("final_train_loss", "final_val_loss", "train_tokens_per_s"):
         _check(metrics, key, _is_float, "a number", "metrics.")
-    for key in ("tokens_seen", "num_params"):
+    for key in ("tokens_seen", "num_params", "num_embedding_params", "num_non_embedding_params"):
         _check(metrics, key, _is_int, "an integer", "metrics.")
     if "peak_memory_bytes" in metrics:
         _check(
@@ -157,14 +161,17 @@ def write_run_result(
     started_at: str,
     finished_at: str,
     device: str,
+    data_meta_sha256: str | None,
     checkpoint: str | None = None,
     git: dict[str, Any] | None = None,
 ) -> Path:
     """Validate and write ``<results_dir>/<experiment>/<run>.json``; return its path.
 
-    Adds the schema version, seed, git commit and dirty flag, torch version and the full
-    config to ``metrics`` and the timestamps. ``git`` is the :func:`git_info` captured when
-    the run started; it is read now only if omitted. Nothing is written if validation fails.
+    Adds the schema version, seed, git commit and dirty flag, torch and numpy versions, the
+    SHA-256 of the dataset's ``meta.json`` (``data_meta_sha256``; ``None`` if the run read no
+    shards) and the full config to ``metrics`` and the timestamps. ``git`` is the
+    :func:`git_info` captured when the run started; it is read now only if omitted. Nothing is
+    written if validation fails.
     """
     obj: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
@@ -178,6 +185,8 @@ def write_run_result(
         "finished_at": finished_at,
         "device": device,
         "torch_version": torch.__version__,
+        "numpy_version": np.__version__,
+        "data_meta_sha256": data_meta_sha256,
         "metrics": metrics,
     }
     git = git_info() if git is None else git

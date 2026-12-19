@@ -43,6 +43,8 @@ def _metrics() -> dict[str, Any]:
         "tokens_seen": 320,
         "train_tokens_per_s": 1234.5,
         "num_params": 10_000,
+        "num_embedding_params": 2_000,
+        "num_non_embedding_params": 8_000,
         "peak_memory_bytes": None,
         "history": [
             {"step": 0, "train_loss": 4.0, "val_loss": None, "lr": 1e-4},
@@ -59,6 +61,7 @@ def _written(tmp_path: Path) -> tuple[Path, dict[str, Any]]:
         finished_at="2026-12-19T10:01:00+00:00",
         device="cpu",
         checkpoint="checkpoints/exp/r0/final.pt",
+        data_meta_sha256=None,
     )
     return path, json.loads(path.read_text(encoding="utf-8"))
 
@@ -74,6 +77,40 @@ def test_validate_accepts_written_result(tmp_path: Path) -> None:
     assert isinstance(obj["git_commit"], str)
     assert isinstance(obj["git_dirty"], bool)
     assert obj["metrics"]["history"][0]["train_loss"] == 4.0
+
+
+@pytest.mark.parametrize(
+    "where",
+    [
+        ("numpy_version",),
+        ("data_meta_sha256",),
+        ("metrics", "num_embedding_params"),
+        ("metrics", "num_non_embedding_params"),
+    ],
+)
+def test_validate_requires_schema_v2_fields(tmp_path: Path, where: tuple[str, ...]) -> None:
+    _, obj = _written(tmp_path)
+    target = obj["metrics"] if where[0] == "metrics" else obj
+    del target[where[-1]]
+    with pytest.raises(ValueError, match=where[-1]):
+        validate_run_result(obj)
+
+
+def test_schema_version_is_2(tmp_path: Path) -> None:
+    _, obj = _written(tmp_path)
+    assert SCHEMA_VERSION == 2
+    assert obj["schema_version"] == 2
+
+
+def test_data_meta_sha256_may_be_null(tmp_path: Path) -> None:
+    _, obj = _written(tmp_path)
+    assert obj["data_meta_sha256"] is None
+    validate_run_result(obj)
+    obj["data_meta_sha256"] = "ab" * 32
+    validate_run_result(obj)
+    obj["data_meta_sha256"] = 7
+    with pytest.raises(ValueError, match="data_meta_sha256"):
+        validate_run_result(obj)
 
 
 def test_checkpoint_key_is_optional(tmp_path: Path) -> None:
@@ -150,6 +187,7 @@ def test_write_refuses_an_invalid_result_and_writes_nothing(tmp_path: Path) -> N
             started_at="2026-12-19T10:00:00+00:00",
             finished_at="2026-12-19T10:01:00+00:00",
             device="cpu",
+            data_meta_sha256=None,
         )
     assert not (tmp_path / "results").exists()
 
@@ -223,6 +261,7 @@ def test_write_uses_the_git_info_it_is_given(tmp_path: Path) -> None:
         started_at="2026-12-19T10:00:00+00:00",
         finished_at="2026-12-19T10:01:00+00:00",
         device="cpu",
+        data_meta_sha256=None,
         git={"commit": "abc123", "dirty": True},
     )
     obj = json.loads(path.read_text(encoding="utf-8"))

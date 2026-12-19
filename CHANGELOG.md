@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Data: `scripts/prepare_fineweb_edu.py` reads FineWeb-Edu at a pinned dataset commit and records
   the source (dataset, config, revision) in `meta.json`; `write_shard` refuses non-integer
   arrays; `meta_sha256` hashes `meta.json` so a run can name the dataset it used (#40).
+- Results: the run-result JSON is schema version 2. It adds `numpy_version`,
+  `data_meta_sha256`, and `metrics.num_embedding_params` and `metrics.num_non_embedding_params`
+  (`num_params` stays the total); `DecoderLM` gains `num_embedding_params()` and
+  `num_non_embedding_params()`. No result file existed under version 1 (#40).
 
 ## [0.2.0] - 2026-12-19
 

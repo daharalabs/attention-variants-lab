@@ -69,7 +69,34 @@ def test_param_count_base_30m() -> None:
     attention = 4 * d * d  # W_q, W_k, W_v, W_o with H = H_kv = 6, head_dim = 64
     ffn = 3 * d * hidden
     expected = V * d + L * (attention + ffn + 2 * d) + d  # embedding + blocks + final norm
-    assert DecoderLM(cfg).num_params() == expected
+    model = DecoderLM(cfg)
+    assert model.num_params() == expected
+    # non-embedding: the blocks and the final norm (RoPE adds no table)
+    assert model.num_non_embedding_params() == L * (attention + ffn + 2 * d) + d == 10_621_824
+    assert model.num_embedding_params() == V * d
+
+
+def test_embedding_split_rope() -> None:
+    cfg = _tiny(positional="rope")
+    model = DecoderLM(cfg)
+    assert model.num_embedding_params() == cfg.vocab_size * cfg.d_model
+    assert model.num_embedding_params() + model.num_non_embedding_params() == model.num_params()
+
+
+def test_learned_table_counts_as_embedding() -> None:
+    cfg = _tiny(positional="learned")
+    model = DecoderLM(cfg)
+    expected = cfg.vocab_size * cfg.d_model + cfg.max_seq_len * cfg.d_model
+    assert model.num_embedding_params() == expected
+    assert model.num_embedding_params() + model.num_non_embedding_params() == model.num_params()
+
+
+def test_t5_table_counts_as_non_embedding() -> None:
+    cfg = _tiny(positional="t5")
+    model = DecoderLM(cfg)
+    assert model.num_embedding_params() == cfg.vocab_size * cfg.d_model
+    assert sum(p.numel() for p in model.positionals.parameters()) > 0  # the table exists
+    assert model.num_embedding_params() + model.num_non_embedding_params() == model.num_params()
 
 
 def test_resolved_sizes() -> None:
