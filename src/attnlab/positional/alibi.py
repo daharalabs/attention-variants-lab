@@ -14,11 +14,13 @@ recency bias; steep heads look locally and shallow heads see far. The bias is *n
 ``sqrt(d)``, and nothing is added to the embeddings, keys or values, so the KV cache is
 unchanged and holds no position state.
 
-The slopes for ``n`` heads (a power of two) are the geometric sequence that starts at
+The slopes for ``n`` heads are, in the paper (p. 5), the geometric sequence that starts at
 ``2 ** (-8 / n)`` and uses the same number as its ratio; 8 heads give ``1/2, 1/4, ..., 1/256``.
-The paper describes only the power-of-two case, so for any other ``n`` this module follows the
-authors' released ``get_slopes``: the slopes of the closest power of two below ``n``, then every
-second slope of the sequence for twice that many heads, until there are ``n``.
+The paper states that rule for any ``n``, but the authors' released ``get_slopes`` builds the
+schedule differently when ``n`` is not a power of two: the slopes of the closest power of two
+below ``n``, then every second slope of the sequence for twice that many heads, until there are
+``n``. This module follows the released code, so for such ``n`` its slopes are not the paper's
+formula (``alibi_slopes(12)`` starts with the 8-head slopes, not ``2 ** (-8 i / 12)``).
 
 The cost it introduced: a fixed recency prior (a head cannot be told to prefer a far token),
 which one can expect to hurt tasks that need exact retrieval from far back (the paper does not

@@ -24,7 +24,7 @@ Costs: a hard recency prior hurts tasks that need long-range exact retrieval fro
 A small or medium model trained at short length where you want cheap extrapolation to ~2-4x with no fine-tuning, and you do not need RoPE-compatible checkpoints.
 
 ## Implementation notes for our PyTorch reproduction
-- Slopes: `2 ** (-8 * (h + 1) / n)` for h = 0..n-1 when n is a power of two (matches the paper's description). For non-powers of two the paper only describes the 8-to-16 interpolation by geometric averaging (p. 5); the released code has a special case, check it before reusing.
+- Slopes: `2 ** (-8 * (h + 1) / n)` for h = 0..n-1 when n is a power of two (matches the paper's description). The paper (p. 5) states the rule for any n (start and ratio `2 ** (-8 / n)`), but the released `get_slopes` builds a different schedule when n is not a power of two (the closest power of two, then every second slope of the sequence for twice that many heads), so for such n the released slopes are not the paper's formula. The reference implementation in this repo follows the released code and pins the difference in a test.
 - Bias for a causal head is `-slope * (i - j)` for j <= i; build by adding to the causal mask.
 - Do not scale the bias by 1/sqrt(d).
 - Slopes were fixed; trainable slopes gave worse extrapolation and cost 3% speed (footnote 11, p. 5).
