@@ -9,15 +9,19 @@ permissions:
 
 jobs:
   release:
-    name: Build and publish GitHub Release
+    name: Test, build and publish GitHub Release
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
         with:
-          enable-cache: true
-          cache-dependency-glob: uv.lock
-          python-version: "3.12"
+          fetch-depth: 0
+      - name: Check the tagged commit is on main
+        run: |
+          git fetch origin main
+          if ! git merge-base --is-ancestor "${GITHUB_SHA}" origin/main; then
+            echo "::error::Tag ${GITHUB_REF_NAME} (${GITHUB_SHA}) is not reachable from main"
+            exit 1
+          fi
       - name: Check tag matches package version
         run: |
           pkg="$(python3 -c "import re,pathlib; print(re.search(r'__version__ = \"([^\"]+)\"', pathlib.Path('src/attnlab/__init__.py').read_text()).group(1))")"
@@ -27,6 +31,15 @@ jobs:
           fi
       - name: Extract release notes from CHANGELOG.md
         run: python3 scripts/release_notes.py "${GITHUB_REF_NAME}" CHANGELOG.md > release_notes.md
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+          python-version: "3.12"
+      - name: Install dependencies (CPU-only torch)
+        run: uv sync --locked --all-groups --extra cpu
+      - name: Run the test suite
+        run: uv run --no-sync pytest
       - name: Build sdist and wheel
         run: uv build
       - name: Create GitHub Release
