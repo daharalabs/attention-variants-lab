@@ -74,5 +74,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and Kimi Delta Attention (`kda`, low-rank decay per key channel and sigmoid output gate):
   delta-rule mixers with a short convolution on q, k and v and a constant-size decode state,
   checked against independent per-token loops of the papers' recurrences.
+- Sparse Transformer strided and fixed patterns (`sparse_strided`, `sparse_fixed`: one local
+  and one long-range pattern split across the heads) and naive top-k attention (`topk`: softmax
+  over each query's `k` highest-scoring causal keys); `MHA` gains a `_refine_mask` hook, the
+  identity by default, for selections that depend on the scores.
 
 [Unreleased]: https://github.com/sourav-dhar/attention-variants-lab/commits/main
