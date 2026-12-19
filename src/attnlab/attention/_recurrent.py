@@ -26,7 +26,8 @@ Conventions (all tensors ``[B, H, T, d]``):
   multiplied by ``exp(log_decay_t)`` before token ``t`` is written.
 - State ``S`` is ``[B, H, d_k, d_v]``; ``initial_state=None`` means zeros. The output at step
   ``t`` reads the state *after* writing token ``t``.
-- The kernels do not scale ``q``; a mixer passes ``q * d_k ** -0.5`` where its paper does.
+- The kernels do not scale ``q``; a mixer passes ``q * d_k ** -0.5`` where the reference
+  implementation does.
 - Everything is computed in ``torch.promote_types(q.dtype, torch.float32)`` (float32 for
   bf16, fp16 and fp32 inputs; float64 stays float64). The output is cast back to ``q.dtype``;
   the returned state stays in the compute dtype so a cache never accumulates rounding.
@@ -215,12 +216,12 @@ def delta_rule_chunked(
     The delta write inside a chunk is a chain ``S_t = (I - beta_t k_t k_t^T) S_{t-1} + ...``
     whose product of Householder-like factors has a compact representation. Unrolling the
     chain gives a unit lower-triangular system ``(I + A) U = beta v`` that is solved once per
-    chunk (DeltaNet eq. 8-11, Gated DeltaNet sec. 3.3, Kimi Linear eq. 3-7). Per chunk, with
+    chunk (DeltaNet eq. 8-11, Gated DeltaNet sec. 3.3, Kimi Linear eq. 3-9). Per chunk, with
     ``G`` the inclusive cumulative log-decay and ``S`` the state entering it::
 
         A     = tril(beta_i * sum_c k_ic k_jc exp(G_ic - G_jc), -1)
-        T     = (I + A)^-1
-        U     = T @ (beta * v);  W = T @ (beta * k * exp(G))
+        Tm    = (I + A)^-1
+        U     = Tm @ (beta * v);  W = Tm @ (beta * k * exp(G))
         V_new = U - W @ S                          # what each token writes after correction
         QK_ij = sum_c q_ic k_jc exp(G_ic - G_jc)   # i >= j, diagonal included
         o     = (q * exp(G)) @ S + QK @ V_new

@@ -4,7 +4,7 @@ Problem answered. Plain linear attention only ever adds to its state, so old con
 blurred by every later write and nothing can be discarded; RetNet-style fixes forget at one
 fixed, data-independent rate. GLA lets the input decide: each step multiplies every *key
 channel* of the state by a learned gate ``alpha_t in (0, 1)`` before the new write, and the
-chunked training algorithm keeps the matrix multiplications tensor-core friendly.
+paper's chunked training algorithm keeps the matrix multiplications tensor-core friendly.
 
 Cost introduced. The state is still finite and has no overwrite rule (a repeated key adds to
 the stored association instead of replacing it; that is what the delta rule adds later), the
@@ -15,12 +15,16 @@ Per head (``d_k = head_dim // 2``, ``d_v = head_dim``, as in the paper's configu
 layer has about the parameter count of softmax attention)::
 
     log alpha_t = logsigmoid(x_t W_a1 W_a2 + b) / tau      rank 16, tau = 16
-    S_t = diag(alpha_t) S_{t-1} + k_t v_t^T                q is scaled by d_k ** -0.5
+    S_t = diag(alpha_t) S_{t-1} + k_t v_t^T                q is scaled by d_k ** -0.5 (*)
     o_t = S_t^T q_t
     y_t = W_o( swish(x_t W_r) * RMSNorm_head(o_t) )
 
-Deviation from the paper: the per-head normalisation is an RMSNorm (learned gain) instead of a
-LayerNorm, to stay inside the harness's norm family. Full forwards use the chunked kernel,
+(*) Not in the paper; the flash-linear-attention kernels default to it. The output gate omits
+the paper's bias ``b_r`` (``r_t = Swish(x_t W_r + b_r)``), as flash-linear-attention does.
+
+Deviation from the paper: the per-head normalisation is ``torch.nn.RMSNorm`` (learned gain,
+``eps=1e-6`` hard-coded, not the harness ``RMSNorm``) instead of a LayerNorm;
+flash-linear-attention's GLA layer also uses an RMSNorm. Full forwards use the chunked kernel,
 one-token decode the recurrent one (:mod:`attnlab.attention._recurrent`, computed in float32,
 state kept in float32).
 
@@ -51,6 +55,8 @@ class GLA(Mixer):
     Args:
         chunk_size: block length of the chunked kernel used when more than one token is
             processed at once.
+
+    ``cfg.n_kv_heads`` is unused: keys and values have one head per query head.
     """
 
     accepts = frozenset({"none"})
