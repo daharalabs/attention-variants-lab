@@ -172,3 +172,15 @@ def test_sdpa_rejects_unsupported_options(option):
     extra = options[option]
     with pytest.raises(ValueError, match="sdpa"):
         softmax_attention(q, k, v, mask=build_mask(pos, pos), impl="sdpa", **extra)
+
+
+def test_reference_runs_under_bf16_autocast():
+    """Autocast makes matmuls bf16; the reference must still mask and softmax in float32."""
+    q, k, v = _qkv(dtype=torch.float32)
+    pos = torch.arange(7)
+    mask = build_mask(pos, pos)
+    expected = softmax_attention(q, k, v, mask=mask)
+    with torch.autocast(device_type="cpu", dtype=torch.bfloat16):
+        out = softmax_attention(q, k, v, mask=mask)
+    assert out.dtype == torch.float32
+    torch.testing.assert_close(out, expected, atol=1e-5, rtol=0)

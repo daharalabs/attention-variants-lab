@@ -104,22 +104,25 @@ def softmax_attention(
             out = out.masked_fill(~mask.any(dim=-1, keepdim=True), 0.0)
         return out
 
-    compute = torch.promote_types(q.dtype, torch.float32)
-    scores = (q.to(compute) @ k.to(compute).transpose(-1, -2)) * scale
-    if bias is not None:
-        scores = scores + bias.to(compute)
-    if mask is not None:
-        # A large finite value, not -inf: a fully masked row then softmaxes to a uniform row
-        # (no NaN) which the multiplication by `mask` below zeroes exactly.
-        scores = scores.masked_fill(~mask, torch.finfo(compute).min)
-    if sink_logit is not None:
-        sink = sink_logit.to(compute).view(1, -1, 1, 1).expand(*scores.shape[:-1], 1)
-        weights = torch.softmax(torch.cat([scores, sink], dim=-1), dim=-1)[..., :-1]
-    else:
-        weights = torch.softmax(scores, dim=-1)
-    if mask is not None:
-        weights = weights * mask
-    out = (weights @ v.to(compute)).to(q.dtype)
-    if return_weights:
-        return out, weights.to(q.dtype)
-    return out
+    # Autocast would run these matmuls in bf16/fp16, which cannot hold the masking value and
+    # would break the float32 softmax promised above, so the reference path opts out.
+    with torch.autocast(device_type=q.device.type, enabled=False):
+        compute = torch.promote_types(q.dtype, torch.float32)
+        scores = (q.to(compute) @ k.to(compute).transpose(-1, -2)) * scale
+        if bias is not None:
+            scores = scores + bias.to(compute)
+        if mask is not None:
+            # A large finite value, not -inf: a fully masked row then softmaxes to a uniform row
+            # (no NaN) which the multiplication by `mask` below zeroes exactly.
+            scores = scores.masked_fill(~mask, torch.finfo(compute).min)
+        if sink_logit is not None:
+            sink = sink_logit.to(compute).view(1, -1, 1, 1).expand(*scores.shape[:-1], 1)
+            weights = torch.softmax(torch.cat([scores, sink], dim=-1), dim=-1)[..., :-1]
+        else:
+            weights = torch.softmax(scores, dim=-1)
+        if mask is not None:
+            weights = weights * mask
+        out = (weights @ v.to(compute)).to(q.dtype)
+        if return_weights:
+            return out, weights.to(q.dtype)
+        return out
