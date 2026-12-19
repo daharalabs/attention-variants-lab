@@ -54,8 +54,9 @@ Which choices are the paper's and which this reference's:
   ``Linear(l * head_dim, head_dim)``, one such map for keys and another for values, shared by
   all heads (the paper's MLP is not specified further). Scores use the usual ``1 / sqrt(d)``
   scale. The gate is a single linear layer and a sigmoid. Defaults ``16 / 8 / 32 / 8 / 128``
-  for ``l / d / l' / n / w`` are the paper's ``32 / 16 / 64 / 16 / 512`` scaled for a context
-  of about a thousand tokens. The forced blocks are block 0, the block holding ``t`` and the
+  for ``l / d / l' / n / w`` are the paper's ``32 / 16 / 64 / 16 / 512`` scaled down for this
+  lab's 1,024-token context (``configs/base_30m.yaml``): the window by 1/4, the other four
+  sizes by 1/2. The forced blocks are block 0, the block holding ``t`` and the
   block holding ``t - l'`` (the paper's "initial block and two local blocks"); when
   ``n_select`` is smaller than their number the earliest forced blocks win the slots (ties go
   to the lower block index everywhere, so a full pass and cached decoding choose alike).

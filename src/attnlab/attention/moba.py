@@ -3,9 +3,9 @@
 The problem it answered: softmax attention scores every query against every earlier key, so
 long-context training and prefill cost ``O(n^2)``, yet most of that weight lands on a small part
 of the context. Sparse patterns that fix the pattern in advance (sliding window, sinks) bake in a
-strong bias, and learned selectors add parameters that are hard to train. MoBA borrows the
-top-k gate of a mixture of experts and lets the *blocks of keys* play the experts: no new
-parameters, and the same model can run with full attention by setting ``top_k`` high.
+strong bias. MoBA wants a pattern the model learns instead: it borrows the top-k gate of a
+mixture of experts and lets the *blocks of keys* play the experts, with no new parameters, and
+the same model can run with full attention by setting ``top_k`` high.
 
 The cost it introduced: the gate scores every block for every query (``O(n * n / block_size)``,
 which grows with the number of blocks), the score of a block is only the inner product of the
@@ -151,7 +151,7 @@ class MoBA(MHA):
             scores = self.gate_scores(q, keys, q_pos)
             n_blocks = scores.shape[-1]
             if self.selection_override is not None:
-                chosen = self.selection_override.to(torch.bool)
+                chosen = self.selection_override.to(device=q.device, dtype=torch.bool)
             else:
                 # A stable sort puts equal scores in block order, so ties go to the earlier
                 # block whatever the number of blocks: full forward and cached decoding agree.
