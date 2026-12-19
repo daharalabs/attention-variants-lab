@@ -222,7 +222,9 @@ class DSA(MHA):
         """Mean over batch and tokens of ``KL(p_t || softmax(I_t))`` over the allowed keys.
 
         ``allowed`` is the causal mask (dense warm-up, eq. 3) or the selected set (eq. 4);
-        ``p_t`` is the main attention over it, summed over heads and L1-normalised.
+        ``p_t`` is the main attention over it, summed over heads and L1-normalised; with a
+        ``sink_logit`` its softmax carries ``exp(sink)`` in every head's denominator, as the
+        layer's own softmax does.
         """
         compute = scores.dtype
         allowed3 = allowed.expand_as(scores)
@@ -235,7 +237,13 @@ class DSA(MHA):
             if bias is not None:
                 logits = logits + bias.to(compute)
             allowed4 = allowed3[:, None]
-            probs = torch.softmax(logits.masked_fill(~allowed4, torch.finfo(compute).min), dim=-1)
+            logits = logits.masked_fill(~allowed4, torch.finfo(compute).min)
+            if self.sink_logit is not None:  # a column of the softmax that holds no value
+                sink = self.sink_logit.detach().to(compute).view(1, -1, 1, 1)
+                sink = sink.expand(*logits.shape[:-1], 1)
+                probs = torch.softmax(torch.cat([logits, sink], dim=-1), dim=-1)[..., :-1]
+            else:
+                probs = torch.softmax(logits, dim=-1)
             p = (probs * allowed4).sum(dim=1)
             p = p / p.sum(dim=-1, keepdim=True).clamp_min(torch.finfo(compute).tiny)
         log_q = torch.log_softmax(scores.masked_fill(~allowed3, torch.finfo(compute).min), dim=-1)
