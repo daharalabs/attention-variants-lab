@@ -1,7 +1,7 @@
 name: Variant proposal
 description: Propose an attention mechanism or positional scheme to implement.
 title: "[Variant]: "
-labels: ["type: variant", "needs-verification"]
+labels: ["type: variant"]
 body:
   - type: input
     id: name
