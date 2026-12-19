@@ -11,6 +11,7 @@ import pytest
 from attnlab.data.shards import (
     ShardInfo,
     ShardMeta,
+    meta_sha256,
     read_meta,
     read_shard,
     verify_shards,
@@ -61,6 +62,13 @@ def test_write_rejects_out_of_range(tmp_path: Path, bad: int) -> None:
     assert not (tmp_path / "s.bin").exists()
 
 
+@pytest.mark.parametrize("dtype", [np.float32, np.float64, np.bool_])
+def test_write_rejects_non_integer_arrays(tmp_path: Path, dtype: type) -> None:
+    with pytest.raises(ValueError, match="integer"):
+        write_shard(tmp_path / "s.bin", np.array([0, 1, 1, 0], dtype=dtype))
+    assert not (tmp_path / "s.bin").exists()
+
+
 def test_write_rejects_empty_and_non_1d(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="empty"):
         write_shard(tmp_path / "s.bin", np.array([], dtype=np.uint16))
@@ -77,6 +85,34 @@ def test_meta_roundtrip(tmp_path: Path) -> None:
     )
     write_meta(tmp_path, meta)
     assert read_meta(tmp_path) == meta
+
+
+def test_meta_source_roundtrip(tmp_path: Path) -> None:
+    source = {"dataset": "org/data", "config": "sample", "revision": "ab" * 20}
+    meta = ShardMeta(
+        tokenizer="gpt2",
+        vocab_size=VOCAB_SIZE,
+        dtype="uint16",
+        shards={"val.bin": ShardInfo(n_tokens=7, sha256="ab" * 32)},
+        source=source,
+    )
+    write_meta(tmp_path, meta)
+    assert read_meta(tmp_path).source == source
+
+
+def test_meta_without_source_reads_as_none() -> None:
+    assert read_meta(FIXTURE_DIR).source is None
+
+
+def test_meta_sha256_changes_when_meta_changes(tmp_path: Path) -> None:
+    shards = {"val.bin": ShardInfo(n_tokens=7, sha256="ab" * 32)}
+    write_meta(tmp_path, ShardMeta("gpt2", VOCAB_SIZE, "uint16", shards))
+    first = meta_sha256(tmp_path)
+    assert first == hashlib.sha256((tmp_path / "meta.json").read_bytes()).hexdigest()
+    assert meta_sha256(tmp_path) == first
+    other = {"val.bin": ShardInfo(n_tokens=8, sha256="ab" * 32)}
+    write_meta(tmp_path, ShardMeta("gpt2", VOCAB_SIZE, "uint16", other))
+    assert meta_sha256(tmp_path) != first
 
 
 def test_verify_shards_accepts_intact_data(tmp_path: Path) -> None:

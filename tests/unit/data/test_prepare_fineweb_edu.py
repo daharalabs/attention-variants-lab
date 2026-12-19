@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import importlib.util
+import re
 import sys
+import types
 from pathlib import Path
 
 import numpy as np
@@ -66,3 +68,39 @@ def test_build_shards_raises_when_the_stream_is_too_short(tmp_path: Path) -> Non
             _docs(2), _encode, tmp_path / "b", train_tokens=10, val_tokens=1000, shard_tokens=50
         )
     assert not (tmp_path / "a" / "meta.json").exists()
+
+
+def test_revision_is_a_full_commit_sha() -> None:
+    assert re.fullmatch(r"[0-9a-f]{40}", prepare.REVISION)
+
+
+def test_build_shards_records_the_source(tmp_path: Path) -> None:
+    source = {"dataset": prepare.DATASET, "config": prepare.CONFIG, "revision": prepare.REVISION}
+    prepare.build_shards(
+        _docs(200),
+        _encode,
+        tmp_path,
+        train_tokens=100,
+        val_tokens=30,
+        shard_tokens=40,
+        source=source,
+    )
+    assert read_meta(tmp_path).source == source
+
+
+def test_stream_passes_the_pinned_revision(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
+
+    def load_dataset(*args: object, **kwargs: object) -> list[dict[str, str]]:
+        calls.append((args, kwargs))
+        return [{"text": "hello"}]
+
+    fake = types.ModuleType("datasets")
+    fake.load_dataset = load_dataset  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "datasets", fake)
+
+    assert list(prepare._stream_fineweb_edu()) == ["hello"]
+    args, kwargs = calls[0]
+    assert args == (prepare.DATASET, prepare.CONFIG)
+    assert kwargs["revision"] == prepare.REVISION
+    assert kwargs["streaming"] is True
