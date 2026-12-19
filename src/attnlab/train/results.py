@@ -24,13 +24,24 @@ SCHEMA_VERSION = 1
 _UNKNOWN_GIT = {"commit": "unknown", "dirty": False}
 
 
+# Directories whose untracked files change what a run executes. Untracked files elsewhere
+# (results, checkpoints, coverage output, scratch notes) do not.
+_CODE_DIRS = ("src", "configs", "scripts")
+
+
 def git_info(repo: Path | None = None) -> dict[str, Any]:
     """``{"commit": <full hash>, "dirty": <bool>}`` for the repository containing ``repo``.
 
     ``repo`` defaults to the directory this package lives in. Outside a git repository, or
     without git installed, it returns ``{"commit": "unknown", "dirty": False}``. ``dirty``
-    is true when tracked files differ from the commit or there are untracked files that are
-    not git-ignored, i.e. when the commit does not fully describe the code that ran.
+    is true when a tracked file differs from the commit, or when there is an untracked,
+    non-ignored file under ``src/``, ``configs/`` or ``scripts/``, i.e. when the commit does
+    not fully describe the code that ran. Untracked outputs such as earlier runs' result
+    files (which experiment branches commit) or checkpoints never count, so run 2 of a
+    sweep is not marked dirty by run 1.
+
+    Call it once at the start of a run: edits made while the run is going do not describe
+    the code it started with.
     """
     cwd = Path(__file__).resolve().parent if repo is None else Path(repo)
 
@@ -42,10 +53,19 @@ def git_info(repo: Path | None = None) -> dict[str, Any]:
 
     try:
         commit = run("rev-parse", "HEAD")
-        dirty = bool(run("status", "--porcelain"))
+        top = Path(run("rev-parse", "--show-toplevel"))
+        tracked_changes = run("status", "--porcelain", "--untracked-files=no")
+        new_code = run(
+            "-C", str(top), "ls-files", "--others", "--exclude-standard", "--", *_CODE_DIRS
+        )
     except (OSError, subprocess.SubprocessError):
         return dict(_UNKNOWN_GIT)
-    return {"commit": commit, "dirty": dirty}
+    return {"commit": commit, "dirty": bool(tracked_changes or new_code)}
+
+
+def result_path(cfg: RunConfig) -> Path:
+    """Where the run's result JSON lives: ``<results_dir>/<experiment>/<run>.json``."""
+    return Path(cfg.results_dir) / cfg.experiment / f"{cfg.run}.json"
 
 
 def _is_int(value: Any) -> bool:
@@ -138,11 +158,13 @@ def write_run_result(
     finished_at: str,
     device: str,
     checkpoint: str | None = None,
+    git: dict[str, Any] | None = None,
 ) -> Path:
     """Validate and write ``<results_dir>/<experiment>/<run>.json``; return its path.
 
     Adds the schema version, seed, git commit and dirty flag, torch version and the full
-    config to ``metrics`` and the timestamps. Nothing is written if validation fails.
+    config to ``metrics`` and the timestamps. ``git`` is the :func:`git_info` captured when
+    the run started; it is read now only if omitted. Nothing is written if validation fails.
     """
     obj: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
@@ -158,13 +180,13 @@ def write_run_result(
         "torch_version": torch.__version__,
         "metrics": metrics,
     }
-    git = git_info()
+    git = git_info() if git is None else git
     obj["git_commit"], obj["git_dirty"] = git["commit"], git["dirty"]
     if checkpoint is not None:
         obj["checkpoint"] = checkpoint
     validate_run_result(obj)
 
-    path = Path(cfg.results_dir) / cfg.experiment / f"{cfg.run}.json"
+    path = result_path(cfg)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(obj, indent=2, allow_nan=False) + "\n", encoding="utf-8")

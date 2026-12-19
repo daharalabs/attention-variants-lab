@@ -12,7 +12,13 @@ import pytest
 
 from attnlab.models.config import ModelConfig
 from attnlab.train.config import DataConfig, OptimConfig, RunConfig, TrainConfig
-from attnlab.train.results import SCHEMA_VERSION, git_info, validate_run_result, write_run_result
+from attnlab.train.results import (
+    SCHEMA_VERSION,
+    git_info,
+    result_path,
+    validate_run_result,
+    write_run_result,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -171,3 +177,57 @@ def test_git_info_reports_commit_and_dirty_flag(tmp_path: Path) -> None:
     assert info == {"commit": git("rev-parse", "HEAD"), "dirty": False}
     (tmp_path / "a.txt").write_text("changed", encoding="utf-8")
     assert git_info(tmp_path)["dirty"] is True
+
+
+def _repo(tmp_path: Path) -> Path:
+    def git(*args: str) -> None:
+        subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+            cwd=tmp_path,
+            check=True,
+            capture_output=True,
+        )
+
+    git("init", "-q")
+    (tmp_path / "a.txt").write_text("a", encoding="utf-8")
+    git("add", "a.txt")
+    git("commit", "-q", "-m", "first")
+    return tmp_path
+
+
+def test_untracked_outputs_do_not_make_the_run_dirty(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    (repo / "results" / "exp").mkdir(parents=True)
+    (repo / "results" / "exp" / "run0.json").write_text("{}", encoding="utf-8")
+    (repo / "checkpoints").mkdir()
+    (repo / "checkpoints" / "final.pt").write_bytes(b"\0")
+    (repo / ".coverage").write_text("", encoding="utf-8")
+    assert git_info(repo)["dirty"] is False
+
+
+def test_modified_tracked_file_or_new_source_file_makes_the_run_dirty(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    (repo / "a.txt").write_text("changed", encoding="utf-8")
+    assert git_info(repo)["dirty"] is True
+    (repo / "a.txt").write_text("a", encoding="utf-8")
+    assert git_info(repo)["dirty"] is False
+    (repo / "src").mkdir()
+    (repo / "src" / "new_mixer.py").write_text("x = 1\n", encoding="utf-8")
+    assert git_info(repo)["dirty"] is True
+
+
+def test_write_uses_the_git_info_it_is_given(tmp_path: Path) -> None:
+    path = write_run_result(
+        _cfg(tmp_path),
+        _metrics(),
+        started_at="2026-12-19T10:00:00+00:00",
+        finished_at="2026-12-19T10:01:00+00:00",
+        device="cpu",
+        git={"commit": "abc123", "dirty": True},
+    )
+    obj = json.loads(path.read_text(encoding="utf-8"))
+    assert (obj["git_commit"], obj["git_dirty"]) == ("abc123", True)
+
+
+def test_result_path_is_results_dir_experiment_run(tmp_path: Path) -> None:
+    assert result_path(_cfg(tmp_path)) == tmp_path / "results" / "exp" / "r0.json"
