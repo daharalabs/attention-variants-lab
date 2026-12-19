@@ -89,5 +89,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `extend_context(model, method, scale=..., original_len=...)`, which swaps them into a trained
   model and updates its config so a saved checkpoint rebuilds the extended model. Dynamic NTK
   caches rotated keys, so its cached decode differs from the full forward by design.
+- DroPE (`drop_positional`, `set_logit_scale`): replace every rotary layer of a trained model
+  with `NoPE`, optionally insert unit-gain QK normalisation, and set the single inference
+  logit scale (a new `logit_scale` option on the MHA family; it and `qk_norm` are recorded in
+  the model config, so a saved checkpoint rebuilds the model). `RunConfig.transforms` (for
+  example `[{name: drope, qk_norm: true}]`, or `extend_context`) applies such transforms after
+  `init_from` is loaded, which is the recalibration hook for a RoPE checkpoint.
 
 [Unreleased]: https://github.com/sourav-dhar/attention-variants-lab/commits/main

@@ -19,7 +19,7 @@ import dataclasses
 import re
 import types
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Union, get_args, get_origin, get_type_hints
 
@@ -96,7 +96,11 @@ class RunConfig:
     """Everything one run needs; the results JSON stores :meth:`to_dict` of it.
 
     ``init_from`` is the path of a checkpoint whose model weights start the run (the optimiser
-    and step count are not restored).
+    and step count are not restored). ``transforms`` is a list of model transforms applied
+    after those weights are loaded and before the optimiser is built (see
+    :func:`attnlab.positional.extend.apply_transforms`), for example
+    ``[{"name": "drope", "qk_norm": true}]``; they edit the run's model config, so the saved
+    config and checkpoints describe the transformed model.
     """
 
     experiment: str
@@ -109,6 +113,7 @@ class RunConfig:
     results_dir: str = "results"
     checkpoint_dir: str = "checkpoints"
     init_from: str | None = None
+    transforms: list[dict[str, Any]] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         for name in ("experiment", "run"):

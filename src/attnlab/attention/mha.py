@@ -32,6 +32,7 @@ arXiv:2305.13245.
 
 from __future__ import annotations
 
+import math
 from typing import ClassVar, Literal
 
 import torch
@@ -52,6 +53,9 @@ class MHA(Mixer):
             denominator, so a head can attend to "nothing".
         qk_norm: RMS-normalise each query and key head (learned gain, initialised to 1) before
             the rotation.
+        logit_scale: a factor on the query-key logits, on top of the usual ``head_dim ** -0.5``
+            (an inverse temperature; ``1.0`` changes nothing, and a positional score bias is
+            added after it). Not a weight: DroPE tunes one value per target length.
         impl: ``"reference"`` (explicit softmax) or ``"sdpa"`` (PyTorch's fused kernel; not
             available with ``sink_logit`` or a score-bias positional scheme).
 
@@ -78,9 +82,13 @@ class MHA(Mixer):
         *,
         sink_logit: bool = False,
         qk_norm: bool = False,
+        logit_scale: float = 1.0,
         impl: Literal["reference", "sdpa"] = "reference",
     ) -> None:
         super().__init__(cfg, pos, layer_idx)
+        if not (math.isfinite(logit_scale) and logit_scale > 0):
+            raise ValueError(f"logit_scale must be positive and finite, got {logit_scale}")
+        self.logit_scale = float(logit_scale)
         self.n_kv_heads = {"cfg": cfg.n_kv_heads, "all": cfg.n_heads, "one": 1}[self.kv_heads_rule]
         if cfg.n_heads % self.n_kv_heads != 0:
             raise ValueError(
@@ -151,6 +159,7 @@ class MHA(Mixer):
         bias = self.pos.score_bias(q, rot_q_pos, rot_k_pos)
         mask = self._refine_mask(q, keys, bias, mask)
         sink = self.sink_logit
+        scale = self.logit_scale * d**-0.5
         if self.pos.kind == "bias":
             out, weights = softmax_attention(
                 q,
@@ -158,6 +167,7 @@ class MHA(Mixer):
                 values,
                 mask=mask,
                 bias=bias,
+                scale=scale,
                 sink_logit=sink,
                 return_weights=True,
                 impl=self.impl,
@@ -167,7 +177,7 @@ class MHA(Mixer):
                 out = out + extra
         else:
             out = softmax_attention(
-                q, keys, values, mask=mask, bias=bias, sink_logit=sink, impl=self.impl
+                q, keys, values, mask=mask, bias=bias, scale=scale, sink_logit=sink, impl=self.impl
             )
         return self.W_o(out.transpose(1, 2).reshape(B, T, -1)), cache
 
