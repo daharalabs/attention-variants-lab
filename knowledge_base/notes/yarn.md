@@ -19,7 +19,7 @@ implemented by scaling both q and k (cos and sin) by `sqrt(1/t)`, zero extra cos
 Training and inference compute identical to PI (cos/sin tables are precomputed, p. 9). Decode KV cache per token unchanged: `2 * H_kv * d_head * bytes` per layer. For Dynamic scaling, cache keys before rotation, since every token's RoPE changes when s changes (p. 6).
 
 ## What it buys / what it costs
-Buys: state of the art among the compared extension methods after fine-tuning on under 0.1% of pre-training data (Fig. 1 caption, p. 2); 400 steps for s=16 (128k from Llama 2); fast convergence (Fig. 2); works with FlashAttention 2 unlike ReRoPE and LM-Infinite (p. 3); small short-context loss (Table 3, p. 9).
+Buys: state of the art among the compared extension methods after fine-tuning on under 0.1% of pre-training data (Fig. 1 caption, p. 2); 400 steps for s=16 (64k from Llama 2's 4k window), then a further 200 steps from that checkpoint for s=32, which reaches 128k (Sec. 4.1, Tables 1 and 4); fast convergence (Fig. 2); works with FlashAttention 2 unlike ReRoPE and LM-Infinite (p. 3); small short-context loss (Table 3, p. 9).
 Costs: extra hyperparameters (alpha, beta, temperature) tuned on LLaMA; the `0.1 ln(s) + 1` fit comes from LLaMA 7B-65B and "applies fairly well" to Llama 2, not a law (p. 6); MMLU drops with large s (Llama 2 13B: 55.8 to 52.8 at s=16, 51.9 at s=32, Table 3, p. 9).
 
 ## When I would pick it

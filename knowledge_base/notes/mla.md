@@ -25,7 +25,7 @@ Key equations (p. 7-8), `h_t in R^d`:
 - For DeepSeek-V2 (d_c = 512, d_h^R = 64, l = 60): (512 + 64) x 60 = 34,560 elements per token, 69,120 bytes in BF16 (my arithmetic). MHA at n_h = 128, d_h = 128 would be 2 x 128 x 128 x 60 = 1,966,080 elements, about 57x more.
 
 ## What it buys / what it costs
-Buys: an MQA-sized cache with, per the paper, quality above MHA (Table 9, App. D.2, p. 32); 93.3% KV-cache reduction and 5.76x max generation throughput versus DeepSeek 67B (abstract, p. 1; this is a whole-model comparison, not MLA alone).
+Buys: an MQA-sized cache with quality at least on par with MHA in the authors' own ablations: in Table 9 (App. D.2, p. 32) MLA scores higher on 7 of 8 benchmark-scale pairs with fewer activated parameters (2.4B vs 2.5B small, 21.5B vs 25.0B large), and lower on one (C-Eval, small MoE: 50.9 vs 51.6); 93.3% KV-cache reduction and 5.76x max generation throughput versus DeepSeek 67B (abstract, p. 1; this is a whole-model comparison, not MLA alone).
 Costs: extra projections and an extra RMSNorm on latents; decoupled RoPE complexity; the absorbed-weights inference path needs custom kernels; the quality claim comes from the authors' own ablations.
 
 ## When I would pick it

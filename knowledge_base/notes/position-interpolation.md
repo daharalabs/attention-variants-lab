@@ -17,7 +17,7 @@ No change to attention compute or architecture. Training cost is the fine-tune o
 
 ## What it buys / what it costs
 Buys: 2048 to 32768 context on LLaMA 7B-65B with about 1000 steps on the Pile (p. 2); perplexity improves with longer windows (7B PG19: 7.20 at 2048 for the base, 6.77 at 32768 with PI-32768, Table 1, p. 7); works with full-parameter fine-tuning, no architecture change.
-Costs: needs fine-tuning (zero-shot at 8k it is under 20 ppl but degraded, Table 3, p. 7); crowds all tokens into a narrower angle range, so short-context quality drops slightly (0.01-0.05 ppl on Proof-pile, p. 6) and nearby tokens become harder to tell apart (the argument bloc97 used for NTK-aware scaling); every frequency is squeezed by the same factor, including high frequencies that did not need it.
+Costs: needs fine-tuning (zero-shot at 8k it is under 20 ppl but degraded, Table 3, p. 8); crowds all tokens into a narrower angle range, so short-context quality drops slightly (0.01-0.05 ppl on Proof-pile, p. 6) and nearby tokens become harder to tell apart (the argument bloc97 used for NTK-aware scaling); every frequency is squeezed by the same factor, including high frequencies that did not need it.
 
 ## When I would pick it
 When you can afford a short fine-tune and want the simplest extension recipe. For no-fine-tune use, NTK-aware or Dynamic NTK; for best quality per token, YaRN.
@@ -30,7 +30,7 @@ When you can afford a short fine-tune and want the simplest extension recipe. Fo
 
 ## Reported results worth reproducing
 - PG19, LLaMA 7B: base 2048 window gives >10^3 at 4096+; PI-8192 gives 7.13/6.96/6.95 at 2048/4096/8192; PI-32768 6.77 at 32768 (Table 1, p. 7). Direct fine-tuning to 8192: 7.21/7.34/7.69.
-- 7B at 8192 with PI, perplexity vs steps: below 20 at step 0, past the original model by 200 steps (Table 3, p. 7).
+- 7B at 8192 with PI, perplexity vs steps: below 20 at step 0, past the original model by 200 steps (Table 3, p. 8).
 - Theoretical bound about 600x tighter than extrapolation (p. 5).
 
 ## Connections
