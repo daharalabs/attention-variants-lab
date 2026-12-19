@@ -58,8 +58,8 @@ Which choices are the paper's and which this reference's:
   the token after the block that forms it; the query's own block is covered by the window.
   A compressed entry's RoPE position is the position of its last token, ``m * (i + 1) - 1``
   (the paper does not say). Ties in the index score go to the earlier entry, so a full pass
-  and cached decoding select alike. The indexer runs in float32 or better, not FP4. ``selection_override``
-  replaces the indexer's choice with a fixed pattern, for tests.
+  and cached decoding select alike. The indexer runs in float32 or better, not FP4.
+  ``selection_override`` replaces the indexer's choice with a fixed pattern, for tests.
 * **The indexer loss is this reference's, not the paper's.** The paper describes no training
   signal for the indexer, and a top-``k`` choice passes no gradient to it, so left alone the
   indexer would never learn. The reference follows DSA's sparse-stage loss (DSA eq. 4,
