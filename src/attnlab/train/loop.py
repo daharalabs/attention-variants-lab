@@ -1,0 +1,237 @@
+"""The training loop: one function, :func:`train`, that runs a :class:`RunConfig` to the end.
+
+Per update it sets the learning rate from the schedule, runs ``grad_accum`` micro-batches
+(each: forward under autocast if a precision is set, cross-entropy plus the mixers' auxiliary
+loss, backward), clips the gradient norm and steps AdamW. Training batches come from a
+:class:`~attnlab.data.loader.TokenShardLoader`, whose batch is a pure function of
+``(seed, batch index)``: two runs that differ only in the mechanism see identical text.
+
+What the results JSON records (see :mod:`attnlab.train.results`):
+
+* ``history`` has an entry at ``step`` 0, at every ``eval_every``-th step and at the last
+  step. ``step`` counts completed updates, except that the entry at 0 is written *before* the
+  first update: its ``train_loss`` is the loss at initialisation on the first batch (about
+  ``ln(vocab_size)``) and its ``val_loss`` is ``None``. At a later entry ``train_loss`` is the
+  loss of the update that brought the count to ``step`` (measured on that update's batches
+  before the weights changed), ``lr`` is that update's learning rate and ``val_loss`` is the
+  validation loss after the update.
+* ``train_loss`` is the cross-entropy only; the auxiliary loss is optimised but not reported,
+  so runs with and without one stay comparable.
+* ``train_tokens_per_s`` divides the tokens trained on by the wall time spent training,
+  excluding validation and checkpointing.
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import torch
+import torch.nn.functional as F
+from torch import Tensor
+
+from attnlab.data.loader import TokenShardLoader
+from attnlab.data.shards import read_meta
+from attnlab.eval.metrics import validation_loss
+from attnlab.models.decoder import DecoderLM
+from attnlab.train.checkpoint import load_checkpoint, save_checkpoint
+from attnlab.train.config import RunConfig
+from attnlab.train.device import resolve_device, resolve_precision
+from attnlab.train.optim import build_optimizer, lr_at
+from attnlab.train.results import write_run_result
+from attnlab.utils.seed import set_seed
+
+log = logging.getLogger(__name__)
+
+
+def forward_loss(
+    model: DecoderLM, x: Tensor, y: Tensor, *, autocast_dtype: torch.dtype | None
+) -> tuple[Tensor, Tensor]:
+    """One forward pass: ``(total_loss, cross_entropy)`` for the batch ``(x, y)``.
+
+    ``total_loss`` is what gets back-propagated: the cross-entropy plus the summed auxiliary
+    loss of the mixers when any reports one. The loss is computed in float32 even under
+    autocast.
+    """
+    with torch.autocast(
+        device_type=x.device.type, dtype=autocast_dtype, enabled=autocast_dtype is not None
+    ):
+        out = model(x)
+    ce = F.cross_entropy(out.logits.reshape(-1, out.logits.shape[-1]).float(), y.reshape(-1))
+    total = ce if out.aux_loss is None else ce + out.aux_loss.float()
+    return total, ce
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def _sync(device: torch.device) -> None:
+    """Wait for queued accelerator work so wall-clock timings are honest."""
+    if device.type == "cuda":
+        torch.cuda.synchronize(device)
+    elif device.type == "mps":
+        torch.mps.synchronize()
+
+
+def _check_finite(name: str, value: float, step: int) -> float:
+    if not math.isfinite(value):
+        raise RuntimeError(f"{name} is {value} at step {step}: the run diverged")
+    return value
+
+
+def _check_compatible(cfg: RunConfig) -> None:
+    if cfg.data.seq_len > cfg.model.max_seq_len:
+        raise ValueError(
+            f"data.seq_len={cfg.data.seq_len} exceeds model.max_seq_len={cfg.model.max_seq_len}"
+        )
+    shard_vocab = read_meta(Path(cfg.data.data_dir)).vocab_size
+    if shard_vocab != cfg.model.vocab_size:
+        raise ValueError(
+            f"model.vocab_size={cfg.model.vocab_size} does not match the shards' "
+            f"vocab_size={shard_vocab}"
+        )
+
+
+def train(cfg: RunConfig) -> Path:
+    """Run ``cfg`` to completion and return the path of the results JSON it wrote.
+
+    Checkpoints go to ``<checkpoint_dir>/<experiment>/<run>/step_<n>.pt`` every
+    ``checkpoint_every`` updates (never when it is 0) and to ``final.pt`` at the end; the
+    results JSON records the final path under ``checkpoint``.
+
+    Raises:
+        ValueError: ``data.seq_len`` exceeds ``model.max_seq_len`` or the model's vocabulary
+            differs from the shards'.
+        RuntimeError: the training or validation loss became non-finite.
+    """
+    started_at = _now()
+    set_seed(cfg.seed)
+    _check_compatible(cfg)
+    device = resolve_device(cfg.train.device)
+    autocast_dtype = resolve_precision(cfg.train.precision, device)
+
+    model = DecoderLM(cfg.model).to(device)
+    if cfg.init_from is not None:
+        load_checkpoint(Path(cfg.init_from), model=model)
+    optimizer = build_optimizer(model, cfg.optim)
+
+    data_dir = Path(cfg.data.data_dir)
+    train_loader = TokenShardLoader(
+        data_dir, "train", cfg.data.batch_size, cfg.data.seq_len, cfg.seed
+    )
+    val_loader = TokenShardLoader(data_dir, "val", cfg.data.batch_size, cfg.data.seq_len, cfg.seed)
+    ckpt_dir = Path(cfg.checkpoint_dir) / cfg.experiment / cfg.run
+    final_path = ckpt_dir / "final.pt"
+
+    t, o = cfg.train, cfg.optim
+    history: list[dict[str, Any]] = []
+    train_seconds = 0.0
+    final_train_loss = float("nan")
+    final_val_loss = float("nan")
+    if device.type == "cuda":
+        torch.cuda.reset_peak_memory_stats(device)
+
+    log.info(
+        "run %s/%s on %s, %s",
+        cfg.experiment,
+        cfg.run,
+        device,
+        "float32" if autocast_dtype is None else f"{autocast_dtype} autocast",
+    )
+    model.train()
+    _sync(device)
+    clock = time.perf_counter()
+    for update in range(t.max_steps):
+        lr = lr_at(
+            update,
+            base_lr=o.lr,
+            warmup_steps=o.warmup_steps,
+            max_steps=t.max_steps,
+            min_lr_ratio=o.min_lr_ratio,
+        )
+        for group in optimizer.param_groups:
+            group["lr"] = lr
+
+        optimizer.zero_grad(set_to_none=True)
+        ce_sum = torch.zeros((), device=device)
+        for micro in range(t.grad_accum):
+            x, y = train_loader.batch(update * t.grad_accum + micro)
+            total, ce = forward_loss(
+                model, x.to(device), y.to(device), autocast_dtype=autocast_dtype
+            )
+            (total / t.grad_accum).backward()
+            ce_sum += ce.detach()
+        if o.grad_clip > 0:
+            torch.nn.utils.clip_grad_norm_(model.parameters(), o.grad_clip)
+        optimizer.step()
+
+        completed = update + 1
+        is_last = completed == t.max_steps
+        if update == 0:  # the loss at initialisation, before the first weight change
+            first = _check_finite("train loss", ce_sum.item() / t.grad_accum, 0)
+            history.append({"step": 0, "train_loss": first, "val_loss": None, "lr": lr})
+        if completed % t.eval_every == 0 or is_last:
+            final_train_loss = _check_finite("train loss", ce_sum.item() / t.grad_accum, completed)
+            _sync(device)
+            train_seconds += time.perf_counter() - clock
+            final_val_loss = _check_finite(
+                "validation loss",
+                validation_loss(
+                    model, val_loader.val_batches(t.eval_batches), autocast_dtype=autocast_dtype
+                ),
+                completed,
+            )
+            history.append(
+                {
+                    "step": completed,
+                    "train_loss": final_train_loss,
+                    "val_loss": final_val_loss,
+                    "lr": lr,
+                }
+            )
+            log.info(
+                "step %d/%d train %.4f val %.4f lr %.2e",
+                completed,
+                t.max_steps,
+                final_train_loss,
+                final_val_loss,
+                lr,
+            )
+            clock = time.perf_counter()
+        if t.checkpoint_every and completed % t.checkpoint_every == 0 and not is_last:
+            save_checkpoint(
+                ckpt_dir / f"step_{completed}.pt",
+                model=model,
+                optimizer=optimizer,
+                step=completed,
+                cfg=cfg,
+            )
+    _sync(device)
+    train_seconds += time.perf_counter() - clock
+
+    save_checkpoint(final_path, model=model, optimizer=optimizer, step=t.max_steps, cfg=cfg)
+    tokens_seen = t.max_steps * t.grad_accum * cfg.data.batch_size * cfg.data.seq_len
+    metrics: dict[str, Any] = {
+        "final_train_loss": final_train_loss,
+        "final_val_loss": final_val_loss,
+        "tokens_seen": tokens_seen,
+        "train_tokens_per_s": tokens_seen / max(train_seconds, 1e-9),
+        "num_params": model.num_params(),
+        "peak_memory_bytes": (
+            int(torch.cuda.max_memory_allocated(device)) if device.type == "cuda" else None
+        ),
+        "history": history,
+    }
+    return write_run_result(
+        cfg,
+        metrics,
+        started_at=started_at,
+        finished_at=_now(),
+        device=str(device),
+        checkpoint=str(final_path),
+    )

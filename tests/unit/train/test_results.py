@@ -1,0 +1,173 @@
+"""Tests for the run-result JSON: writing, validation and git provenance."""
+
+from __future__ import annotations
+
+import copy
+import json
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from attnlab.models.config import ModelConfig
+from attnlab.train.config import DataConfig, OptimConfig, RunConfig, TrainConfig
+from attnlab.train.results import SCHEMA_VERSION, git_info, validate_run_result, write_run_result
+
+pytestmark = pytest.mark.unit
+
+
+def _cfg(tmp_path: Path) -> RunConfig:
+    return RunConfig(
+        experiment="exp",
+        run="r0",
+        seed=5,
+        model=ModelConfig(vocab_size=64, d_model=32, n_layers=1, n_heads=4),
+        data=DataConfig(data_dir="data", seq_len=16, batch_size=2),
+        optim=OptimConfig(),
+        train=TrainConfig(max_steps=10, eval_every=5, eval_batches=2),
+        results_dir=str(tmp_path / "results"),
+    )
+
+
+def _metrics() -> dict[str, Any]:
+    return {
+        "final_train_loss": 2.5,
+        "final_val_loss": 2.75,
+        "tokens_seen": 320,
+        "train_tokens_per_s": 1234.5,
+        "num_params": 10_000,
+        "peak_memory_bytes": None,
+        "history": [
+            {"step": 0, "train_loss": 4.0, "val_loss": None, "lr": 1e-4},
+            {"step": 10, "train_loss": 2.5, "val_loss": 2.75, "lr": 1e-5},
+        ],
+    }
+
+
+def _written(tmp_path: Path) -> tuple[Path, dict[str, Any]]:
+    path = write_run_result(
+        _cfg(tmp_path),
+        _metrics(),
+        started_at="2026-12-19T10:00:00+00:00",
+        finished_at="2026-12-19T10:01:00+00:00",
+        device="cpu",
+        checkpoint="checkpoints/exp/r0/final.pt",
+    )
+    return path, json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_validate_accepts_written_result(tmp_path: Path) -> None:
+    path, obj = _written(tmp_path)
+    assert path == tmp_path / "results" / "exp" / "r0.json"
+    validate_run_result(obj)
+    assert obj["schema_version"] == SCHEMA_VERSION
+    assert obj["seed"] == 5
+    assert obj["config"]["model"]["d_model"] == 32
+    assert obj["checkpoint"] == "checkpoints/exp/r0/final.pt"
+    assert isinstance(obj["git_commit"], str)
+    assert isinstance(obj["git_dirty"], bool)
+    assert obj["metrics"]["history"][0]["train_loss"] == 4.0
+
+
+def test_checkpoint_key_is_optional(tmp_path: Path) -> None:
+    _, obj = _written(tmp_path)
+    del obj["checkpoint"]
+    validate_run_result(obj)
+
+
+def test_validate_rejects_missing_commit(tmp_path: Path) -> None:
+    _, obj = _written(tmp_path)
+    del obj["git_commit"]
+    with pytest.raises(ValueError, match="git_commit"):
+        validate_run_result(obj)
+
+
+def test_validate_rejects_wrong_type(tmp_path: Path) -> None:
+    _, obj = _written(tmp_path)
+    obj["seed"] = "0"
+    with pytest.raises(ValueError, match="seed"):
+        validate_run_result(obj)
+    obj["seed"] = True  # a bool is not an int here
+    with pytest.raises(ValueError, match="seed"):
+        validate_run_result(obj)
+
+
+@pytest.mark.parametrize("bad", ["missing", "empty"])
+def test_validate_requires_history(tmp_path: Path, bad: str) -> None:
+    _, obj = _written(tmp_path)
+    if bad == "missing":
+        del obj["metrics"]["history"]
+    else:
+        obj["metrics"]["history"] = []
+    with pytest.raises(ValueError, match="history"):
+        validate_run_result(obj)
+
+
+def test_validate_names_a_bad_history_entry(tmp_path: Path) -> None:
+    _, obj = _written(tmp_path)
+    obj["metrics"]["history"][1]["lr"] = "high"
+    with pytest.raises(ValueError, match=r"history\[1\].lr"):
+        validate_run_result(obj)
+
+
+def test_validate_rejects_bad_timestamp_and_metric_type(tmp_path: Path) -> None:
+    _, obj = _written(tmp_path)
+    bad_time = copy.deepcopy(obj)
+    bad_time["started_at"] = "yesterday"
+    with pytest.raises(ValueError, match="started_at"):
+        validate_run_result(bad_time)
+    bad_metric = copy.deepcopy(obj)
+    bad_metric["metrics"]["tokens_seen"] = 1.5
+    with pytest.raises(ValueError, match="tokens_seen"):
+        validate_run_result(bad_metric)
+
+
+def test_peak_memory_is_optional_but_typed(tmp_path: Path) -> None:
+    _, obj = _written(tmp_path)
+    del obj["metrics"]["peak_memory_bytes"]
+    validate_run_result(obj)
+    obj["metrics"]["peak_memory_bytes"] = 1024
+    validate_run_result(obj)
+    obj["metrics"]["peak_memory_bytes"] = "lots"
+    with pytest.raises(ValueError, match="peak_memory_bytes"):
+        validate_run_result(obj)
+
+
+def test_write_refuses_an_invalid_result_and_writes_nothing(tmp_path: Path) -> None:
+    metrics = _metrics()
+    metrics["history"] = []
+    with pytest.raises(ValueError, match="history"):
+        write_run_result(
+            _cfg(tmp_path),
+            metrics,
+            started_at="2026-12-19T10:00:00+00:00",
+            finished_at="2026-12-19T10:01:00+00:00",
+            device="cpu",
+        )
+    assert not (tmp_path / "results").exists()
+
+
+def test_git_info_outside_a_repo(tmp_path: Path) -> None:
+    assert git_info(tmp_path) == {"commit": "unknown", "dirty": False}
+
+
+def test_git_info_reports_commit_and_dirty_flag(tmp_path: Path) -> None:
+    def git(*args: str) -> str:
+        done = subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+            cwd=tmp_path,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return done.stdout.strip()
+
+    git("init", "-q")
+    (tmp_path / "a.txt").write_text("a", encoding="utf-8")
+    git("add", "a.txt")
+    git("commit", "-q", "-m", "first")
+    info = git_info(tmp_path)
+    assert info == {"commit": git("rev-parse", "HEAD"), "dirty": False}
+    (tmp_path / "a.txt").write_text("changed", encoding="utf-8")
+    assert git_info(tmp_path)["dirty"] is True

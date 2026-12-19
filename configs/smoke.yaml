@@ -1,0 +1,28 @@
+# Smoke run: a 2-layer model on the fixture corpus, 40 CPU steps, a few seconds.
+# Run from the repository root:
+#   uv run python -m attnlab.train --config configs/smoke.yaml
+experiment: smoke
+run: smoke
+seed: 0
+
+model:
+  d_model: 64
+  n_layers: 2
+  n_heads: 4
+  max_seq_len: 64
+
+data:
+  data_dir: tests/fixtures/tiny_corpus
+  seq_len: 64
+  batch_size: 8
+
+optim:
+  lr: 3e-3
+  warmup_steps: 5
+
+train:
+  max_steps: 40
+  eval_every: 20
+  eval_batches: 3
+  device: cpu
+  precision: fp32
