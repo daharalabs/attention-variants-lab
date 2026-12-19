@@ -48,7 +48,7 @@ The spine comes from the ERA V5 Session 8 assignment: present the mechanisms **i
 | B. Depth only | Only the lesson's open questions, properly ablated | Strong research story; leaves most mechanisms untested |
 | **C. Breadth + depth (chosen)** | The matched benchmark is the backbone; 3–4 deep ablations on top | Most work; gives both a leaderboard and findings |
 
-Scale: **screen small, confirm big.** All sweeps at the small scale (Section 6.1); the top mechanisms re-run at ~125M to check the ranking survives. Sizes: ≈30M on ≈100M tokens for sweeps, ≈125M for the scale check (Section 11).
+Scale: **screen small, confirm big.** All sweeps at the small scale (Section 6.1); the top mechanisms re-run at ~125M to check the ranking survives. Sizes: ≈30M non-embedding parameters on ≈100M tokens for sweeps, ≈125M for the scale check (Section 11).
 
 ## 5. The mechanisms
 
@@ -69,7 +69,7 @@ All experiments share one harness: a pre-norm decoder (RMSNorm, SwiGLU, no biase
 ### 6.1 E1 — Breadth benchmark (the backbone)
 
 - **Arms:** every mechanism in Section 5 that is a token mixer or positional scheme (~20 arms).
-- **Scale:** small model (≈30M), fixed token budget (≈100M), context 1,024 or 2,048, 2 seeds; top ~5 + baseline re-run at ≈125M as the scale check.
+- **Scale:** small model (≈30M non-embedding parameters), fixed token budget (≈100M), context 1,024 or 2,048, 2 seeds; top ~5 + baseline re-run at ≈125M as the scale check.
 - **Fairness:** same width, depth, heads, tokens, schedule. Mechanisms that change the parameter count (MQA, GQA, MLA) report parameters next to loss; one param-matched control (MHA with smaller FFN) checks the confound. Learning rate: a 3-point sweep per family on one seed, then the best LR for both seeds.
 - **Metrics:** validation loss at train length; loss vs. token position out to 4×–16× train length (length generalisation); MQAR accuracy; passkey retrieval; training tokens/s; decode tokens/s and **measured** KV/state bytes per token; peak memory.
 - **Done when:** a leaderboard table with mean ± std over seeds, and a cost-vs-quality scatter (KV bytes/token vs. loss).
@@ -136,3 +136,4 @@ The paper claims a critical depth `D_crit ≈ 2.43 · ln W` (also stated as `D_c
 
 - **Design approved** as written above.
 - **Compute:** the recommended plan. Sweeps use ≈30M-parameter models on ≈100M tokens each on Modal (estimate ~$40–60), and the top ~5 mechanisms plus the baseline re-run at ≈125M as the scale check (estimate ~$25–35). The Mac handles development, tests, E5 and the synthetic MQAR runs. Each paid batch is still priced and approved before it starts (Section 9).
+- **Model size counts non-embedding parameters (owner, 2026-12-19).** With the GPT-2 vocabulary, a 30M-total model at d = 384 is about 19M of tied embedding and only about 10.6M in the layers where mechanisms differ. "≈30M" therefore means ≈30M non-embedding parameters. Per-token compute is roughly 3× the 30M-total model, so the E1 batch is re-priced before approval. Results report both counts.
