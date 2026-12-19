@@ -1,0 +1,44 @@
+name: Verify KB dates
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 5 * * 1" # Mondays 05:17 UTC
+  pull_request:
+    paths:
+      - "knowledge_base/registry/**"
+      - "src/attnlab/kb/**"
+      - "scripts/verify_kb_dates.py"
+      - ".github/workflows/verify-dates.yml"
+
+concurrency:
+  group: verify-dates-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Registry dates match arXiv
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+          python-version: "3.12"
+      # `--extra cpu` keeps torch small, matching ci.yml (the package imports nothing from torch here).
+      - name: Install dependencies
+        run: uv sync --locked --all-groups --extra cpu
+      - name: Verify registry dates, titles and first authors against the arXiv API
+        run: uv run --no-sync python scripts/verify_kb_dates.py --json verify-dates.json
+      - name: Upload result table
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verify-dates
+          path: verify-dates.json
+          if-no-files-found: ignore
