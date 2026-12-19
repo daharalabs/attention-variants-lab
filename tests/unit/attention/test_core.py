@@ -132,6 +132,21 @@ def test_fully_masked_row_is_zero():
         assert t.grad is not None and torch.isfinite(t.grad).all()
 
 
+def test_sdpa_fully_masked_row_is_zero_with_finite_gradients():
+    # Checked on CPU; CUDA behaviour is not verified (the GPU equivalence work is tracked in #29).
+    q, k, v = _qkv(dtype=torch.float32)
+    q, k, v = (t.clone().requires_grad_(True) for t in (q, k, v))
+    pos = torch.arange(7)
+    mask = build_mask(pos, pos).clone()
+    mask[3] = False
+    out = softmax_attention(q, k, v, mask=mask, impl="sdpa")
+    assert torch.equal(out[:, :, 3], torch.zeros_like(out[:, :, 3]))
+    assert torch.isfinite(out).all()
+    out.sum().backward()
+    for t in (q, k, v):
+        assert t.grad is not None and torch.isfinite(t.grad).all()
+
+
 def test_fully_masked_row_with_sink_is_zero():
     q, k, v = _qkv(H_kv=4)
     mask = torch.zeros(7, 7, dtype=torch.bool)
