@@ -21,6 +21,7 @@ MIXER_TEST_KWARGS: dict[str, dict[str, Any]] = {
     "mha": {},
     "gqa": {},
     "mqa": {},
+    "mla": {},
 }
 
 
