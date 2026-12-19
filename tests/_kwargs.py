@@ -22,6 +22,11 @@ MIXER_TEST_KWARGS: dict[str, dict[str, Any]] = {
     "gqa": {},
     "mqa": {},
     "mla": {},
+    "linear": {"chunk_size": 4},
+    "gla": {"chunk_size": 4},
+    "deltanet": {"chunk_size": 4, "conv_size": 4},
+    "gated_deltanet": {"chunk_size": 4, "conv_size": 4},
+    "kda": {"chunk_size": 4, "conv_size": 4},
 }
 
 
@@ -35,11 +40,6 @@ POSITIONAL_TEST_KWARGS: dict[str, dict[str, Any]] = {
     "alibi": {},
     "t5": {},
     "shaw": {"max_relative": 4},  # T = 13 exceeds the clip, so the shared outer vector is used
-    "linear": {"chunk_size": 4},
-    "gla": {"chunk_size": 4},
-    "deltanet": {"chunk_size": 4, "conv_size": 4},
-    "gated_deltanet": {"chunk_size": 4, "conv_size": 4},
-    "kda": {"chunk_size": 4, "conv_size": 4},
 }
 
 
