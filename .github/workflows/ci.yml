@@ -44,6 +44,8 @@ jobs:
         run: uv sync --locked --all-groups --extra cpu
       - name: mypy
         run: uv run --no-sync mypy
+      - name: Knowledge-base index is up to date
+        run: uv run --no-sync python scripts/build_kb_index.py --check
 
   test:
     name: Test (py${{ matrix.python-version }})
