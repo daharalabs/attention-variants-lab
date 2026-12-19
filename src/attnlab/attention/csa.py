@@ -51,7 +51,8 @@ Which choices are the paper's and which this reference's:
   (the paper does not say how they are made) and normalised by the same ``kv_norm`` as the
   compressed entries (the paper names the norm for the compressed entries only). The sizes
   ``indexer_heads = 4``, ``indexer_dim = 32``, ``top_k = 16`` and ``window = 64`` are the
-  Flash values (64, 128, 512, 128) scaled down for a context of about a thousand tokens; the
+  Flash values (64, 128, 512, 128) scaled down for this lab's 1,024-token context
+  (``configs/base_30m.yaml``); the
   entry width is ``c = cfg.head_dim``, the query latent ``2 * c`` (the paper's 1024 =
   2 * 512), the rotated slice ``rope_dim = 2 * max(1, c // 16)`` (the paper's 64 of 512).
   The window and the compressed entries share **one** softmax (plus the sink in the
