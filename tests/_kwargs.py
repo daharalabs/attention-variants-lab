@@ -36,6 +36,13 @@ MIXER_TEST_KWARGS: dict[str, dict[str, Any]] = {
     "gated_attention": {},
     "diff": {},
     "dsa": {"top_k": 4, "indexer_heads": 2, "indexer_dim": 8},
+    "nsa": {
+        "compress_block": 4,
+        "compress_stride": 2,
+        "select_block": 4,
+        "n_select": 2,
+        "window": 4,
+    },
 }
 
 

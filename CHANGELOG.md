@@ -108,5 +108,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   attention (`aux_loss`), with an optional dense warm-up (`TrainConfig.indexer_warmup_steps`,
   `set_dense_warmup`) and a key-only indexer cache beside the KV cache. `MHA._refine_mask`
   now also receives the layer input, the query positions and the cache.
+- Native sparse attention (`nsa`): a compressed branch (overlapping key/value blocks squeezed by
+  a learned map), a selected branch (the top-n blocks scored by the compressed attention, shared
+  by the query heads of a KV group) and a sliding-window branch, each with its own keys and
+  values, mixed by a learned sigmoid gate. Selection-block scores sum the compressed-block
+  scores whose spans overlap, the paper's prose rule (its printed eq. 9 indexing does not
+  match). A mixer of its own, with a cache of two growing KV caches and a window ring.
 
 [Unreleased]: https://github.com/sourav-dhar/attention-variants-lab/commits/main
