@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 
 import pytest
@@ -12,6 +13,8 @@ from attnlab.attention.base import Mixer
 from attnlab.attention.gated_attention import GatedAttention
 from attnlab.attention.mha import MHA
 from attnlab.attention.registry import mixer_class
+from attnlab.models.config import ModelConfig
+from attnlab.models.decoder import DecoderLM
 
 pytestmark = pytest.mark.unit
 
@@ -105,11 +108,34 @@ def test_gate_is_head_specific_elementwise(make_mixer: MakeMixer):
 
 
 def test_gate_depends_on_the_input_at_each_position(make_mixer: MakeMixer):
-    """The gate is a function of the token's own hidden state, not a constant per head."""
+    """Through the mixer: the gate is a function of the token's own hidden state.
+
+    The attention output is held fixed by giving every token the same values and the same
+    keys, so the merged tensor (what enters ``W_o``) can only vary across positions through the
+    gate. If ``forward`` used a per-head constant, the positions would come out identical.
+    """
     gated = _mha(make_mixer("gated_attention"))
+    with torch.no_grad():
+        gated.W_k.weight.zero_()  # equal scores: attention averages the visible values
+        gated.W_v.weight.zero_()
+        gated.W_v.weight[:, 0] = 1.0  # values depend on channel 0 of x only
     x = torch.randn(1, 13, 32)
-    gate = torch.sigmoid(_gate(gated)(x))
-    assert gate.std(dim=1).min() > 0
+    x[:, :, 0] = 1.0  # same value for every token
+    _, merged = _run(gated, x)
+    # Same values everywhere, so ungated heads are identical at every position ...
+    plain = _ungated_twin(make_mixer, gated)
+    _, merged_plain = _run(plain, x)
+    torch.testing.assert_close(merged_plain, merged_plain[:, :1].expand_as(merged_plain))
+    # ... and the gated output still varies across positions, because x does.
+    assert merged.std(dim=1).min() > 1e-4
+
+    # A change to one token's hidden state moves that token's gated output only
+    # (causal-safe: the last token is edited, so no later token exists to be affected).
+    x2 = x.clone()
+    x2[:, -1, 1:] += torch.randn(31)
+    _, merged2 = _run(gated, x2)
+    assert (merged2[:, -1] - merged[:, -1]).abs().max() > 1e-4
+    torch.testing.assert_close(merged2[:, :-1], merged[:, :-1])
 
 
 def test_cache_bytes_equal_the_ungated_mixer(make_mixer: MakeMixer):
@@ -124,3 +150,50 @@ def test_sdpa_impl_matches_reference(make_mixer: MakeMixer):
     fast.load_state_dict(ref.state_dict())
     x = torch.randn(2, 13, 32)
     torch.testing.assert_close(_run(fast, x)[0], _run(ref, x)[0], atol=1e-5, rtol=1e-5)
+
+
+def test_gate_is_computed_in_float32_and_cast_back(make_mixer: MakeMixer):
+    """In bf16 the gate is the float32 sigmoid rounded once; in float32 nothing changes."""
+    gated = _mha(make_mixer("gated_attention"))
+    x = torch.randn(2, 13, 32)
+    _, merged32 = _run(gated, x)
+    _, merged_plain = _run(_ungated_twin(make_mixer, gated), x)
+    gate = torch.sigmoid(x @ _gate(gated).weight.T)
+    torch.testing.assert_close(merged32, merged_plain * gate, atol=1e-6, rtol=1e-6)
+
+    gated16 = _mha(make_mixer("gated_attention")).to(torch.bfloat16)
+    gated16.load_state_dict(gated.state_dict())
+    plain16 = _ungated_twin(make_mixer, gated16).to(torch.bfloat16)
+    x16 = x.to(torch.bfloat16)
+    _, merged16 = _run(gated16, x16)
+    _, merged_plain16 = _run(plain16, x16)
+    assert merged16.dtype == torch.bfloat16
+    rounded_once = torch.sigmoid(_gate(gated16)(x16).float()).to(torch.bfloat16)
+    torch.testing.assert_close(merged16, merged_plain16 * rounded_once, atol=0, rtol=0)
+
+
+def test_decoder_init_redraws_the_gate_and_keeps_w_o_scaling() -> None:
+    """DecoderLM._init_weights draws W_gate from N(0, init_std) like every other matrix.
+
+    W_o keeps its residual scaling (init_std / sqrt(2 * n_layers)); the gate is not scaled.
+    """
+    torch.manual_seed(0)
+    cfg = ModelConfig(
+        vocab_size=64,
+        d_model=256,
+        n_layers=2,
+        n_heads=4,
+        head_dim=64,
+        n_kv_heads=4,
+        max_seq_len=64,
+        mixer="gated_attention",
+        init_std=0.5,  # far from Kaiming-uniform's std of 1/sqrt(3 * 256) = 0.036
+    )
+    model = DecoderLM(cfg)
+    residual = 0.5 / math.sqrt(2 * 2)
+    for block in model.block_list:
+        mixer = _mha(block.mixer)
+        assert _gate(mixer).weight.std().item() == pytest.approx(0.5, rel=0.05)
+        assert _gate(mixer).weight.mean().abs().item() < 0.01
+        assert mixer.W_o.weight.std().item() == pytest.approx(residual, rel=0.05)
+        assert mixer.W_q.weight.std().item() == pytest.approx(0.5, rel=0.05)
