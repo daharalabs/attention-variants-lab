@@ -1,16 +1,18 @@
 """Gated attention: a sigmoid gate on the softmax-attention output (gate position G1).
 
-The problem it answered: nobody had isolated what a gate does inside plain softmax attention,
-although gates are everywhere in recurrent and linear-attention models. Softmax attention has
-two weaknesses a gate can address. The value and output projections are two linear maps in a
-row with only the (low-rank, per-head) softmax mixing between them, so a head's output is a
-linear function of the values. And every softmax row must sum to one, so a head with nothing
-useful to read still has to put its mass somewhere, which shows up as an attention sink on the
-first token (46.7% of attention mass in the authors' baseline).
+The problem it answered: gates are everywhere in recurrent and linear-attention models, yet
+the paper observes that "existing literature rarely examines the specific effects of gating" in
+softmax attention, and it sets out "to systematically investigate gating-augmented softmax
+attention variants". Softmax attention has two weaknesses a gate can address. The value and
+output projections are two linear maps in a row with only the (low-rank, per-head) softmax
+mixing between them, so a head's output is a linear function of the values. And every softmax
+row must sum to one, so a head with nothing useful to read still has to put its mass
+somewhere, which shows up as an attention sink on the first token (46.7% of attention mass in
+the authors' baseline).
 
-The cost it introduced: one extra ``d_model x (H * d)`` projection per layer (as many
-parameters as ``W_q`` for ``H_kv = H``) and one elementwise multiply; the decode cache is
-unchanged. The evidence comes from the authors' own ablation grid on pre-norm decoder-only
+The cost it introduced: one extra ``d_model x (H * d)`` projection per layer
+(``W_gate``, always the same size as ``W_q``) and one elementwise multiply; the decode cache
+is unchanged. The evidence comes from the authors' own ablation grid on pre-norm decoder-only
 models.
 
 Mechanism, the paper's G1 position: after attention (SDPA) and before the output projection,
@@ -23,6 +25,9 @@ The gate is head-specific (every head has its own ``d`` columns of ``W_theta``),
 (one value per head and channel), multiplicative and query-dependent (it is a function of the
 token's own hidden state). With ``W_theta = 0`` every gate is 0.5, so the output is exactly
 half of the ungated layer's.
+
+The sigmoid is computed in float32 and cast back to the activation dtype, so a bf16 model does
+not round the gate.
 
 Implementation: the gate is the ``output_gate`` option of :class:`~attnlab.attention.mha.MHA`
 (parameter ``W_gate``); this class registers the mixer with the option on and inherits

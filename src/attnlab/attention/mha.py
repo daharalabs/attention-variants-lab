@@ -187,7 +187,8 @@ class MHA(Mixer):
             out = self._attend(q, keys, values, mask, bias, sink)
         merged = out.transpose(1, 2).reshape(B, T, -1)
         if self.W_gate is not None:
-            merged = merged * torch.sigmoid(self.W_gate(x))
+            gate = torch.sigmoid(self.W_gate(x).float())  # float32 sigmoid, cast back (bf16 safety)
+            merged = merged * gate.to(merged.dtype)
         return self.W_o(merged), cache
 
     def _attend(
