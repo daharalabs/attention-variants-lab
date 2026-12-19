@@ -1,0 +1,174 @@
+"""Multi-head, grouped-query and multi-query softmax attention.
+
+One module covers the whole family because the three differ in a single number, how many
+key/value heads ``H_kv`` the ``H`` query heads share:
+
+* ``mha``  ``H_kv = H``: every query head has its own keys and values.
+* ``gqa``  ``1 <= H_kv <= H``, ``H`` a multiple of ``H_kv``: each group of ``H / H_kv`` query
+  heads shares one key/value head. ``H_kv = H`` reproduces ``mha``, ``H_kv = 1`` is ``mqa``.
+* ``mqa``  ``H_kv = 1``: all query heads share a single key and value head.
+
+The problem they answered: decoding one token at a time re-reads every cached key and value,
+so inference speed is bounded by memory bandwidth, and multi-head attention stores
+``2 * H * d`` numbers per token per layer. Sharing key/value heads divides that cache by
+``H / H_kv``.
+
+The cost they introduced: fewer distinct keys and values means less capacity, so quality drops
+slightly for GQA and more for MQA (which also trains less stably); the saving is in the cache
+and the bandwidth, not in the attention FLOPs, which stay ``O(T^2 d H)``.
+
+:class:`MHA` is the shared softmax-attention implementation that other mixers in this lab
+subclass (sliding window, sparse patterns, gated attention and so on); it is not registered
+itself. The cache holds *rotated* keys, so decoding never re-rotates the past.
+
+Knowledge-base notes: ``knowledge_base/notes/scaled-dot-product-mha.md``,
+``knowledge_base/notes/mqa.md``, ``knowledge_base/notes/gqa.md``.
+Primary sources: Vaswani et al., "Attention Is All You Need", arXiv:1706.03762; Shazeer,
+"Fast Transformer Decoding: One Write-Head is All You Need", arXiv:1911.02150; Ainslie et al.,
+"GQA: Training Generalized Multi-Query Transformer Models from Multi-Head Checkpoints",
+arXiv:2305.13245.
+"""
+
+from __future__ import annotations
+
+from typing import ClassVar, Literal
+
+import torch
+from torch import Tensor, nn
+
+from attnlab.attention.base import Mixer, MixerConfig
+from attnlab.attention.cache import Cache, KVCache
+from attnlab.attention.core import build_mask, softmax_attention
+from attnlab.attention.registry import register_mixer
+from attnlab.positional.base import PositionalScheme
+
+
+class MHA(Mixer):
+    """Softmax attention with ``H`` query heads and ``H_kv`` shared key/value heads.
+
+    Args:
+        sink_logit: add a learned per-head scalar (initialised to 0) to every softmax
+            denominator, so a head can attend to "nothing".
+        qk_norm: RMS-normalise each query and key head (learned gain, initialised to 1) before
+            the rotation.
+        impl: ``"reference"`` (explicit softmax) or ``"sdpa"`` (PyTorch's fused kernel; not
+            available with ``sink_logit`` or a score-bias positional scheme).
+
+    Class attribute ``kv_heads_rule`` fixes ``H_kv``: ``"cfg"`` uses ``cfg.n_kv_heads``,
+    ``"all"`` uses ``cfg.n_heads`` and ``"one"`` uses 1.
+    """
+
+    accepts = frozenset({"none", "rotary", "bias"})
+    cache_kind = "kv"
+    kv_heads_rule: ClassVar[Literal["cfg", "all", "one"]] = "cfg"
+
+    def __init__(
+        self,
+        cfg: MixerConfig,
+        pos: PositionalScheme,
+        layer_idx: int,
+        *,
+        sink_logit: bool = False,
+        qk_norm: bool = False,
+        impl: Literal["reference", "sdpa"] = "reference",
+    ) -> None:
+        super().__init__(cfg, pos, layer_idx)
+        self.n_kv_heads = {"cfg": cfg.n_kv_heads, "all": cfg.n_heads, "one": 1}[self.kv_heads_rule]
+        if cfg.n_heads % self.n_kv_heads != 0:
+            raise ValueError(
+                f"n_heads={cfg.n_heads} must be a multiple of n_kv_heads={self.n_kv_heads}"
+            )
+        self.impl = impl
+        d = cfg.head_dim
+        self.W_q = nn.Linear(cfg.d_model, cfg.n_heads * d, bias=False)
+        self.W_k = nn.Linear(cfg.d_model, self.n_kv_heads * d, bias=False)
+        self.W_v = nn.Linear(cfg.d_model, self.n_kv_heads * d, bias=False)
+        self.W_o = nn.Linear(cfg.n_heads * d, cfg.d_model, bias=False)
+        self.sink_logit: nn.Parameter | None = (
+            nn.Parameter(torch.zeros(cfg.n_heads)) if sink_logit else None
+        )
+        self.q_norm: nn.RMSNorm | None = None
+        self.k_norm: nn.RMSNorm | None = None
+        if qk_norm:
+            self.enable_qk_norm()
+
+    def enable_qk_norm(self) -> None:
+        """Add per-head RMSNorm on q and k (gains 1) to an already built mixer."""
+        d = self.cfg.head_dim
+        like = self.W_q.weight
+        self.q_norm = nn.RMSNorm(d, eps=1e-6, device=like.device, dtype=like.dtype)
+        self.k_norm = nn.RMSNorm(d, eps=1e-6, device=like.device, dtype=like.dtype)
+
+    def forward(
+        self, x: Tensor, positions: Tensor, cache: Cache | None = None
+    ) -> tuple[Tensor, Cache | None]:
+        self.aux_loss = None
+        B, T, _ = x.shape
+        d = self.cfg.head_dim
+        q = self.W_q(x).view(B, T, self.cfg.n_heads, d).transpose(1, 2)
+        k = self.W_k(x).view(B, T, self.n_kv_heads, d).transpose(1, 2)
+        v = self.W_v(x).view(B, T, self.n_kv_heads, d).transpose(1, 2)
+        if self.q_norm is not None and self.k_norm is not None:
+            q, k = self.q_norm(q), self.k_norm(k)
+        q = self.pos.rotate(q, positions)
+        k = self.pos.rotate(k, positions)
+
+        if cache is None:
+            keys, values, k_positions = k, v, positions
+        else:
+            assert isinstance(cache, KVCache), f"{type(self).__name__} needs a KVCache"
+            keys, values = cache.append(k, v)
+            assert values is not None
+            k_positions = torch.arange(cache.length, device=x.device)
+
+        mask = build_mask(positions, k_positions)
+        bias = self.pos.score_bias(q, positions, k_positions)
+        sink = self.sink_logit
+        if self.pos.kind == "bias":
+            out, weights = softmax_attention(
+                q,
+                keys,
+                values,
+                mask=mask,
+                bias=bias,
+                sink_logit=sink,
+                return_weights=True,
+                impl=self.impl,
+            )
+            extra = self.pos.value_term(weights, positions, k_positions)
+            if extra is not None:
+                out = out + extra
+        else:
+            out = softmax_attention(
+                q, keys, values, mask=mask, bias=bias, sink_logit=sink, impl=self.impl
+            )
+        return self.W_o(out.transpose(1, 2).reshape(B, T, -1)), cache
+
+    def init_cache(self, batch: int, device: torch.device, dtype: torch.dtype) -> KVCache:
+        return KVCache()
+
+    def cache_bytes(self, context_len: int, dtype: torch.dtype, batch: int = 1) -> int:
+        """``2 * H_kv * d * T * B * element size`` (keys and values)."""
+        elsize = torch.empty((), dtype=dtype).element_size()
+        return 2 * self.n_kv_heads * self.cfg.head_dim * context_len * batch * elsize
+
+
+@register_mixer("mha")
+class StandardMHA(MHA):
+    """Multi-head attention: always ``H_kv = n_heads`` (ignores ``cfg.n_kv_heads``)."""
+
+    kv_heads_rule = "all"
+
+
+@register_mixer("gqa")
+class GQA(MHA):
+    """Grouped-query attention: ``H_kv = cfg.n_kv_heads``, which must divide ``n_heads``."""
+
+    kv_heads_rule = "cfg"
+
+
+@register_mixer("mqa")
+class MQA(MHA):
+    """Multi-query attention: a single shared key/value head."""
+
+    kv_heads_rule = "one"

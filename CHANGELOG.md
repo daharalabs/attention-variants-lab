@@ -24,5 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `CODEOWNERS`, Dependabot configuration and a label manifest.
 - `CONTRIBUTING.md` (including the release procedure), `CODE_OF_CONDUCT.md` and `.editorconfig`.
 - Opt-in `cpu` extra for a CPU-only torch wheel; plain `uv sync` uses the default PyPI torch.
+- Rotary position embedding (`rope`) and the shared softmax-attention module with its
+  multi-head (`mha`), grouped-query (`gqa`) and multi-query (`mqa`) mixers, plus a contract
+  test suite that every registered mixer must pass (shapes, causality, decode equivalence,
+  cache bytes, bf16, gradients).
 
 [Unreleased]: https://github.com/sourav-dhar/attention-variants-lab/commits/main

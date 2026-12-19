@@ -9,4 +9,10 @@ Importing this package imports every mixer module, which registers it; mixer mod
 added to the list below as they land.
 """
 
-from attnlab.attention import base, cache, core, registry  # noqa: F401
+from attnlab.attention import (  # noqa: F401
+    base,
+    cache,
+    core,
+    mha,
+    registry,
+)
