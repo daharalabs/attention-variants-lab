@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -130,6 +131,71 @@ def test_data_longer_than_the_model_context_is_rejected(tmp_path: Path) -> None:
 def test_vocab_mismatch_with_the_shards_is_rejected(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="vocab_size"):
         train(_smoke(tmp_path, "model.vocab_size=1000"))
+
+
+def _copied_corpus(tmp_path: Path) -> Path:
+    corpus = tmp_path / "corpus"
+    shutil.copytree(FIXTURE, corpus)
+    return corpus
+
+
+def test_corrupt_shard_fails_before_training(tmp_path: Path) -> None:
+    corpus = _copied_corpus(tmp_path)
+    shard = corpus / "train_000.bin"
+    data = bytearray(shard.read_bytes())
+    data[100] ^= 0xFF  # same length, different content
+    shard.write_bytes(bytes(data))
+    cfg = _smoke(tmp_path, f"data.data_dir={corpus}")
+    with pytest.raises(ValueError, match=r"train_000\.bin.*sha256"):
+        train(cfg)
+    assert not (tmp_path / "checkpoints").exists()
+    assert not (tmp_path / "results").exists()
+
+
+def test_truncated_shard_fails_before_training(tmp_path: Path) -> None:
+    corpus = _copied_corpus(tmp_path)
+    shard = corpus / "val.bin"
+    shard.write_bytes(shard.read_bytes()[:-20])
+    with pytest.raises(ValueError, match=r"val\.bin"):
+        train(_smoke(tmp_path, f"data.data_dir={corpus}"))
+
+
+def test_wrong_shard_dtype_in_meta_fails_before_training(tmp_path: Path) -> None:
+    corpus = _copied_corpus(tmp_path)
+    meta = json.loads((corpus / "meta.json").read_text(encoding="utf-8"))
+    meta["dtype"] = "uint32"
+    (corpus / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    with pytest.raises(ValueError, match=r"uint32.*uint16"):
+        train(_smoke(tmp_path, f"data.data_dir={corpus}"))
+
+
+def test_existing_result_file_fails_fast_before_any_training(tmp_path: Path) -> None:
+    existing = tmp_path / "results" / "smoke" / "smoke.json"
+    existing.parent.mkdir(parents=True)
+    existing.write_text("precious", encoding="utf-8")
+    with pytest.raises(FileExistsError, match=r"smoke\.json.*different run name"):
+        train(_smoke(tmp_path))
+    assert existing.read_text(encoding="utf-8") == "precious"
+    assert not (tmp_path / "checkpoints").exists()  # failed before any compute
+
+
+def test_git_info_is_captured_once_at_the_start_of_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = []
+
+    def fake_git_info() -> dict[str, Any]:
+        calls.append(1)
+        return {"commit": "c0ffee", "dirty": True}
+
+    monkeypatch.setattr("attnlab.train.loop.git_info", fake_git_info)
+    # a second, different answer at the end of the run must never be asked for
+    monkeypatch.setattr(
+        "attnlab.train.results.git_info", lambda *a, **k: pytest.fail("read git at the end")
+    )
+    obj = _read(train(_smoke(tmp_path, "train.max_steps=2", "train.eval_every=2")))
+    assert (obj["git_commit"], obj["git_dirty"]) == ("c0ffee", True)
+    assert calls == [1]
 
 
 def test_cli_runs_a_config_with_overrides(

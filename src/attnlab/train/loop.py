@@ -35,14 +35,14 @@ import torch.nn.functional as F
 from torch import Tensor
 
 from attnlab.data.loader import TokenShardLoader
-from attnlab.data.shards import read_meta
+from attnlab.data.shards import read_meta, verify_shards
 from attnlab.eval.metrics import validation_loss
 from attnlab.models.decoder import DecoderLM
 from attnlab.train.checkpoint import load_checkpoint, save_checkpoint
 from attnlab.train.config import RunConfig
 from attnlab.train.device import resolve_device, resolve_precision
 from attnlab.train.optim import build_optimizer, lr_at
-from attnlab.train.results import write_run_result
+from attnlab.train.results import git_info, result_path, write_run_result
 from attnlab.utils.seed import set_seed
 
 log = logging.getLogger(__name__)
@@ -89,6 +89,9 @@ def _check_compatible(cfg: RunConfig) -> None:
         raise ValueError(
             f"data.seq_len={cfg.data.seq_len} exceeds model.max_seq_len={cfg.model.max_seq_len}"
         )
+    # Content check of every shard (presence, length, SHA-256) and the dtype, before any
+    # compute is spent on a truncated, edited or wrongly typed shard.
+    verify_shards(Path(cfg.data.data_dir))
     shard_vocab = read_meta(Path(cfg.data.data_dir)).vocab_size
     if shard_vocab != cfg.model.vocab_size:
         raise ValueError(
@@ -104,12 +107,24 @@ def train(cfg: RunConfig) -> Path:
     ``checkpoint_every`` updates (never when it is 0) and to ``final.pt`` at the end; the
     results JSON records the final path under ``checkpoint``.
 
+    The git commit and dirty flag are read once, before training starts.
+
     Raises:
-        ValueError: ``data.seq_len`` exceeds ``model.max_seq_len`` or the model's vocabulary
-            differs from the shards'.
+        FileExistsError: the results JSON of this ``experiment``/``run`` already exists; it is
+            checked first, so no compute is spent. Use a different run name.
+        ValueError: ``data.seq_len`` exceeds ``model.max_seq_len``, the model's vocabulary
+            differs from the shards', or a shard is missing, truncated, edited (SHA-256) or
+            not ``uint16``.
         RuntimeError: the training or validation loss became non-finite.
     """
+    target = result_path(cfg)
+    if target.exists():
+        raise FileExistsError(
+            f"result file {target} already exists and would be overwritten; "
+            "choose a different run name (or remove the file if the old run is disposable)"
+        )
     started_at = _now()
+    git = git_info()
     set_seed(cfg.seed)
     _check_compatible(cfg)
     device = resolve_device(cfg.train.device)
@@ -237,4 +252,5 @@ def train(cfg: RunConfig) -> Path:
         finished_at=_now(),
         device=str(device),
         checkpoint=str(final_path),
+        git=git,
     )
