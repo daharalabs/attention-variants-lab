@@ -266,6 +266,17 @@ def test_cache_holds_kv_and_index_keys(make_mixer: MakeMixer):
     assert index.k.shape == (2, 5, mixer.indexer_dim) and index.v is None
 
 
+def test_mha_options_are_forwarded(make_mixer: MakeMixer):
+    """A dropped keyword would leave the module without its parameters; the numeric effect of
+    ``logit_scale`` is checked for every MHA subclass in ``test_mha_option_contract.py``."""
+    mixer = _dsa(make_mixer("dsa", qk_norm=True, sink_logit=True, logit_scale=2.0))
+    assert mixer.q_norm is not None and mixer.k_norm is not None
+    assert mixer.sink_logit is not None and mixer.sink_logit.shape == (mixer.cfg.n_heads,)
+    assert mixer.logit_scale == 2.0
+    x = torch.randn(1, 13, 32)
+    assert bool(torch.isfinite(_forward(mixer, x)).all())
+
+
 @pytest.mark.parametrize(
     "kwargs",
     [{"top_k": 0}, {"indexer_heads": 0}, {"indexer_dim": 0}, {"indexer_loss_weight": -1.0}],
