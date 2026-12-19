@@ -10,12 +10,12 @@ import torch
 
 import attnlab.attention
 import attnlab.positional  # noqa: F401  (imports every scheme module, which registers it)
-from _kwargs import MIXER_TEST_KWARGS, positional_for
+from _kwargs import MIXER_TEST_KWARGS, POSITIONAL_TEST_KWARGS, positional_for
 from attnlab.attention.base import Mixer, MixerConfig
 from attnlab.attention.registry import build_mixer, mixer_class, mixer_names
-from attnlab.positional.registry import build_positional
+from attnlab.positional.registry import build_positional, positional_names
 
-__all__ = ["MIXER_TEST_KWARGS", "positional_for"]  # re-exported for tests
+__all__ = ["MIXER_TEST_KWARGS", "POSITIONAL_TEST_KWARGS", "positional_for"]  # re-exported for tests
 
 TIER_MARKERS = ("unit", "integration", "regression")
 
@@ -44,12 +44,16 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
 
 
 def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
-    """Parametrise any test that takes ``mixer_name`` over every registered mixer.
+    """Parametrise tests over the registries.
 
-    This is the only such hook: a second definition would silently replace this one.
+    A test taking ``mixer_name`` runs once per registered mixer; one taking ``positional_name``
+    runs once per registered positional scheme. This is the only such hook: a second
+    definition would silently replace this one.
     """
     if "mixer_name" in metafunc.fixturenames:
         metafunc.parametrize("mixer_name", mixer_names())
+    if "positional_name" in metafunc.fixturenames:
+        metafunc.parametrize("positional_name", positional_names())
 
 
 @pytest.fixture

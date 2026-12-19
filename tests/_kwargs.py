@@ -25,6 +25,16 @@ MIXER_TEST_KWARGS: dict[str, dict[str, Any]] = {
 }
 
 
+# Keyword arguments per registered positional scheme (see test_positional_contract.py).
+# Every scheme added to the lab needs an entry (``test_every_positional_has_test_kwargs``).
+POSITIONAL_TEST_KWARGS: dict[str, dict[str, Any]] = {
+    "rope": {},
+    "nope": {},
+    "sinusoidal": {},
+    "learned": {},
+}
+
+
 def positional_for(mixer_class: type[Mixer]) -> str:
     """The positional scheme a "for every mixer" test pairs with ``mixer_class``.
 

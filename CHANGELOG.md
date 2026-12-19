@@ -47,5 +47,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Multi-head latent attention (`mla`): a cached latent plus a shared decoupled rotary key,
   with a naive full-sequence path and an absorbed-weight decode path that attends over the
   latents directly; cache bytes `(d_c + d_R) * T`.
+- Additive absolute positions: fixed sinusoidal encodings (`sinusoidal`, defined past the
+  training length) and a learned position table (`learned`, which raises past its length), plus
+  a positional-scheme contract suite that builds a two-layer decoder for every registered
+  scheme (shapes, causality, cached decode, bf16).
 
 [Unreleased]: https://github.com/sourav-dhar/attention-variants-lab/commits/main
