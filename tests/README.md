@@ -7,8 +7,9 @@
 | `regression/` | Pinned numbers and golden outputs that catch silent numerical drift. | `regression` |
 
 Tests that need a CUDA device carry the `gpu` marker and are skipped automatically
-when none is available (see `conftest.py`). Tests that take more than a few seconds
-carry `slow`.
+when none is available (see `conftest.py`). `slow` marks tests that need the network or
+minutes of compute (only the GPT-2 tokenizer download test carries it today); a few tests take
+3 to 5 seconds and are not marked.
 
 ```bash
 make test-unit          # tests/unit
