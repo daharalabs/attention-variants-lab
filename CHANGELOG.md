@@ -41,6 +41,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   retried. A calibration's result is saved under `results/_calibration/<experiment>/`, and the
   local copy of a remote result carries `"remote_paths": true` because its config names paths on
   the volume. It is tested on CPU with a fake `modal` package (#54).
+- Modal runner cost bounds: training is limited to 90 minutes per attempt and 2 retries (worst case
+  about 19.3 USD), the calibration is its own function with 30 minutes and no retry (worst case
+  about 2.1 USD), a real run without `train.checkpoint_every` between 1 and `max_steps - 1` is
+  refused (a retry would restart at step 0), and the calibration budget defaults to the config's
+  own token count and reports the mixer it measured (#54).
 - Training: a non-finite loss or gradient raises `DivergedError` (still a `RuntimeError`, with the
   `step` attribute), so a launcher can tell a diverged run from other runtime failures (#54).
 ### Changed

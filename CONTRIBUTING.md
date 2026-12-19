@@ -114,6 +114,23 @@ Experiment PRs must commit the config, the list of seeds and a plain-text result
 Use at least three seeds for any claimed difference. Start from the
 [experiment proposal](.github/ISSUE_TEMPLATE/experiment_proposal.yml) form.
 
+Paid runs on Modal ([`scripts/modal_train.py`](scripts/modal_train.py)) are priced before they
+start, at 0.001192 USD per H100 second (about 4.29 USD an hour; check the price again before
+pricing a batch). Calibrate first, once per mixer family (a recurrent arm runs slower kernels
+than softmax attention, so one arm's throughput does not price another's). The projection is
+training time only; it leaves out start-up, evaluation, checkpointing, retries and Modal's CPU
+and memory charges. The functions are also bounded, so a hung run has a ceiling of
+`(1 + retries) x timeout x price`, assuming Modal retries a timed-out attempt:
+
+| Function | Timeout per attempt | Retries | Worst case |
+| --- | --- | --- | --- |
+| Training (`train_remote`) | 90 min | 2 | 4.5 h, about 19.3 USD |
+| Calibration (`calibrate_remote`) | 30 min | 0 | 0.5 h, about 2.1 USD |
+
+A real run needs `train.checkpoint_every` between 1 and `max_steps - 1`; the launcher refuses
+anything else, because without a periodic checkpoint a retry restarts at step 0 and bills the
+run again.
+
 ## Pull requests
 
 - Fill in the PR template.
