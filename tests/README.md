@@ -16,3 +16,26 @@ make test-integration   # tests/integration
 make test-regression    # tests/regression
 make test               # everything above
 ```
+
+## Contract suite and golden outputs
+
+`unit/test_mixer_contract.py` is parametrised over the mixer registry: every registered
+mixer is checked for shapes, causality, prefill-then-decode equivalence, cache bytes, bf16
+and gradients with no new test code. A mixer opts in by adding an entry to
+`MIXER_TEST_KWARGS` in `_kwargs.py`; `test_every_mixer_has_test_kwargs` fails until it does.
+(`_kwargs.py` is a plain module rather than part of `conftest.py` so that
+`scripts/make_goldens.py` can import it.)
+
+`regression/golden/<mixer>.pt` pins one seeded float32 forward pass per mixer (under 20 KB
+each). `test_golden_output` rebuilds the mixer under the same seed and compares with
+`atol=GOLDEN_ATOL.get(name, DEFAULT_GOLDEN_ATOL)` (default `1e-5`, loose enough for BLAS
+differences between macOS and Linux). Create or refresh a golden with
+
+```bash
+uv run python scripts/make_goldens.py <name>   # or --all
+```
+
+and only in a commit that explains why the numbers moved.
+
+The whole suite should stay under 3 minutes per Python version on CPU. CI prints the 15
+slowest tests (`--durations=15`).

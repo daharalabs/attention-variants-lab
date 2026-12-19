@@ -9,7 +9,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from attnlab.attention.base import Mixer
+from attnlab.attention.base import Mixer, MixerConfig
+from attnlab.attention.registry import build_mixer, mixer_class
+from attnlab.positional.registry import build_positional
+from attnlab.utils import set_seed
 
 # Small keyword arguments per registered mixer. Test sequences are T = 13 tokens, so windows,
 # chunks and blocks are chosen small enough (for example 4) that T crosses their boundaries
@@ -27,3 +30,30 @@ def positional_for(mixer_class: type[Mixer]) -> str:
     RoPE when the mixer applies rotary positions itself, otherwise no positional encoding.
     """
     return "rope" if "rotary" in mixer_class.accepts else "nope"
+
+
+# Golden-output comparisons (tests/regression/test_golden_outputs.py) run across operating
+# systems and BLAS builds, so the default absolute tolerance is loose enough for float32
+# matmul reordering. A task tightens an entry only where it demonstrably holds; chunked or
+# solve_triangular kernels may need a looser one.
+DEFAULT_GOLDEN_ATOL = 1e-5
+GOLDEN_ATOL: dict[str, float] = {}
+
+GOLDEN_SEED = 1234
+GOLDEN_CFG = MixerConfig(
+    d_model=32, n_heads=4, n_kv_heads=2, head_dim=8, n_layers=2, max_seq_len=64
+)
+
+
+def build_golden_mixer(name: str) -> Mixer:
+    """The mixer a golden file was produced from: seeded, float32, pinned test kwargs."""
+    set_seed(GOLDEN_SEED)
+    cfg = GOLDEN_CFG
+    pos = build_positional(
+        positional_for(mixer_class(name)),
+        d_model=cfg.d_model,
+        n_heads=cfg.n_heads,
+        head_dim=cfg.head_dim,
+        max_seq_len=cfg.max_seq_len,
+    )
+    return build_mixer(name, cfg, pos, 0, **MIXER_TEST_KWARGS[name]).eval()
