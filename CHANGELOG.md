@@ -78,5 +78,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and one long-range pattern split across the heads) and naive top-k attention (`topk`: softmax
   over each query's `k` highest-scoring causal keys); `MHA` gains a `_refine_mask` hook, the
   identity by default, for selections that depend on the scores.
+- Hybrid layer patterns: `ModelConfig.pattern` (for example `DDDGDDDG`, `D` = Gated DeltaNet,
+  `G` = grouped-query attention) with per-symbol mixer maps, kwargs and positional schemes, and
+  `schedule_cache_table` / `scripts/schedule_cache_table.py`, which report the KV and
+  recurrent-state bytes of each schedule per context length (pinned by hand-computed regression
+  numbers).
 
 [Unreleased]: https://github.com/sourav-dhar/attention-variants-lab/commits/main
