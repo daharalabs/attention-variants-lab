@@ -67,6 +67,12 @@ class ModelConfig:
     norm_eps: float = 1e-6
     init_std: float = 0.02
 
+    def __post_init__(self) -> None:
+        if self.n_heads < 1:
+            raise ValueError(f"n_heads must be at least 1, got {self.n_heads}")
+        if self.n_kv_heads is not None and self.n_kv_heads < 1:
+            raise ValueError(f"n_kv_heads must be at least 1 when set, got {self.n_kv_heads}")
+
     def resolved_n_kv_heads(self) -> int:
         """``n_kv_heads``, or ``n_heads`` when unset."""
         return self.n_heads if self.n_kv_heads is None else self.n_kv_heads

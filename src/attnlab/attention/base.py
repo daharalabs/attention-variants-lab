@@ -42,6 +42,12 @@ class MixerConfig:
     n_layers: int
     max_seq_len: int
 
+    def __post_init__(self) -> None:
+        if self.n_heads < 1:
+            raise ValueError(f"n_heads must be at least 1, got {self.n_heads}")
+        if self.n_kv_heads < 1:
+            raise ValueError(f"n_kv_heads must be at least 1, got {self.n_kv_heads}")
+
 
 class Mixer(nn.Module, ABC):
     """Base class of every token mixer.
