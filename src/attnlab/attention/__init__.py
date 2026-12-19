@@ -21,4 +21,5 @@ from attnlab.attention import (  # noqa: F401
     mha,
     mla,
     registry,
+    sliding_window,
 )

@@ -28,6 +28,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   multi-head (`mha`), grouped-query (`gqa`) and multi-query (`mqa`) mixers, plus a contract
   test suite that every registered mixer must pass (shapes, causality, decode equivalence,
   cache bytes, bf16, gradients).
+- Sliding-window attention (`sliding_window`) with a ring-buffer KV cache that stops growing at
+  the window, and its gpt-oss variant with a learned per-head sink logit
+  (`sliding_window_sink`).
 - Decoder harness: a pre-norm `DecoderLM` (RMSNorm, SwiGLU, no biases, tied embeddings) whose
   layers each hold one token mixer chosen by name from the registry, so a mechanism is
   swapped in by changing a config line.
