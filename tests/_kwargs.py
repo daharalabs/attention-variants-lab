@@ -29,6 +29,7 @@ MIXER_TEST_KWARGS: dict[str, dict[str, Any]] = {
     "kda": {"chunk_size": 4, "conv_size": 4},
     "sliding_window": {"window": 4},
     "sliding_window_sink": {"window": 4},
+    "streaming_sink": {"n_sink": 2, "window": 4},
 }
 
 

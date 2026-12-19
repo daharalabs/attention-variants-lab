@@ -22,4 +22,5 @@ from attnlab.attention import (  # noqa: F401
     mla,
     registry,
     sliding_window,
+    streaming_sink,
 )

@@ -19,7 +19,8 @@ and the bandwidth, not in the attention FLOPs, which stay ``O(T^2 d H)``.
 
 :class:`MHA` is the shared softmax-attention implementation that other mixers in this lab
 subclass (sliding window, sparse patterns, gated attention and so on); it is not registered
-itself. The cache holds *rotated* keys, so decoding never re-rotates the past.
+itself. By default the cache holds *rotated* keys, so decoding never re-rotates the past; a
+subclass that must re-index positions (StreamingLLM) sets ``cache_unrotated_keys`` instead.
 
 Knowledge-base notes: ``knowledge_base/notes/scaled-dot-product-mha.md``,
 ``knowledge_base/notes/mqa.md``, ``knowledge_base/notes/gqa.md``.
@@ -64,6 +65,10 @@ class MHA(Mixer):
     cache_kind = "kv"
     kv_heads_rule: ClassVar[Literal["cfg", "all", "one"]] = "cfg"
     require_grouping: ClassVar[bool] = False
+    # False: keys are rotated once, before they enter the cache, so decoding never re-rotates
+    # the past. True: the cache holds un-rotated keys and every call rotates the keys it reads
+    # with the positions from `_rotation_positions` (needed to re-index positions).
+    cache_unrotated_keys: ClassVar[bool] = False
 
     def __init__(
         self,
@@ -119,12 +124,16 @@ class MHA(Mixer):
         v = self.W_v(x).view(B, T, self.n_kv_heads, d).transpose(1, 2)
         if self.q_norm is not None and self.k_norm is not None:
             q, k = self.q_norm(q), self.k_norm(k)
-        q = self.pos.rotate(q, positions)
-        k = self.pos.rotate(k, positions)
+        if not self.cache_unrotated_keys:
+            k = self.pos.rotate(k, positions)
 
         keys, values, k_positions = self._cache_step(k, v, positions, cache)
         mask = self._mask(positions, k_positions)
-        bias = self.pos.score_bias(q, positions, k_positions)
+        rot_q_pos, rot_k_pos = self._rotation_positions(positions, k_positions, cache)
+        q = self.pos.rotate(q, rot_q_pos)
+        if self.cache_unrotated_keys:
+            keys = self.pos.rotate(keys, rot_k_pos)
+        bias = self.pos.score_bias(q, rot_q_pos, rot_k_pos)
         sink = self.sink_logit
         if self.pos.kind == "bias":
             out, weights = softmax_attention(
@@ -137,7 +146,7 @@ class MHA(Mixer):
                 return_weights=True,
                 impl=self.impl,
             )
-            extra = self.pos.value_term(weights, positions, k_positions)
+            extra = self.pos.value_term(weights, rot_q_pos, rot_k_pos)
             if extra is not None:
                 out = out + extra
         else:
@@ -149,7 +158,9 @@ class MHA(Mixer):
     def _cache_step(
         self, k: Tensor, v: Tensor, positions: Tensor, cache: Cache | None
     ) -> tuple[Tensor, Tensor, Tensor]:
-        """Hook: store the new (rotated) keys and values; return ``(keys, values, key_positions)``.
+        """Hook: store the new keys and values; return ``(keys, values, key_positions)``.
+
+        ``k`` is already rotated unless the class sets ``cache_unrotated_keys``.
 
         ``key_positions`` are the absolute positions of the returned keys. The default grows a
         :class:`KVCache` (or, with no cache, uses the chunk itself); subclasses with another
@@ -165,6 +176,18 @@ class MHA(Mixer):
     def _mask(self, q_pos: Tensor, k_pos: Tensor) -> Tensor:
         """Hook: bool ``[Tq, Tk]``, True where a query may read a key (default: causal)."""
         return build_mask(q_pos, k_pos)
+
+    def _rotation_positions(
+        self, q_pos: Tensor, k_pos: Tensor, cache: Cache | None
+    ) -> tuple[Tensor, Tensor]:
+        """Hook: the positions queries and keys are rotated (and score-biased) with.
+
+        Called after :meth:`_cache_step` with the true query positions and the true positions of
+        the returned keys. The default returns both unchanged; a mixer whose cache is not
+        contiguous can return re-indexed positions instead (StreamingLLM). The mask is always
+        built from the true positions, never from these.
+        """
+        return q_pos, k_pos
 
     def init_cache(self, batch: int, device: torch.device, dtype: torch.dtype) -> Cache:
         return KVCache()
