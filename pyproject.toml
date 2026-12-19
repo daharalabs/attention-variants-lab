@@ -135,7 +135,7 @@ markers = [
     "integration: tests that wire several components together",
     "regression: pinned numbers and golden outputs that guard against silent drift",
     "gpu: requires a CUDA device (auto-skipped when none is available)",
-    "slow: takes more than a few seconds; deselect with -m 'not slow'",
+    "slow: needs the network or minutes of compute; deselect with -m 'not slow'",
 ]
 
 # --- coverage -------------------------------------------------------------
