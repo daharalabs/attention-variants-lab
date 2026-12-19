@@ -167,7 +167,6 @@ class MHA(Mixer):
         bias = self.pos.score_bias(q, rot_q_pos, rot_k_pos)
         mask = self._refine_mask(q, keys, bias, mask)
         sink = self.sink_logit
-        scale = self.logit_scale * d**-0.5
         if self.pos.kind == "bias":
             out, weights = softmax_attention(
                 q,
@@ -175,7 +174,7 @@ class MHA(Mixer):
                 values,
                 mask=mask,
                 bias=bias,
-                scale=scale,
+                scale=self._softmax_scale(),
                 sink_logit=sink,
                 return_weights=True,
                 impl=self.impl,
@@ -187,7 +186,8 @@ class MHA(Mixer):
             out = self._attend(q, keys, values, mask, bias, sink)
         merged = out.transpose(1, 2).reshape(B, T, -1)
         if self.W_gate is not None:
-            gate = torch.sigmoid(self.W_gate(x).float())  # float32 sigmoid, cast back (bf16 safety)
+            # Sigmoid in at least float32 (bf16 safety; float64 stays float64), cast back.
+            gate = torch.sigmoid(self.W_gate(x).to(torch.promote_types(x.dtype, torch.float32)))
             merged = merged * gate.to(merged.dtype)
         return self.W_o(merged), cache
 
@@ -206,16 +206,26 @@ class MHA(Mixer):
         attention maps (differential attention) overrides it; the result is merged over its
         heads and fed to ``W_o``, so ``H_out * d_out`` must equal ``n_heads * head_dim``.
 
-        Use the softmax scale ``self.logit_scale * head_dim ** -0.5`` in every softmax map, so the
-        ``logit_scale`` option reaches an override too.
+        Use ``self._softmax_scale()`` (``logit_scale * head_dim ** -0.5``) in every softmax map, so
+        the ``logit_scale`` option reaches an override too.
 
         Not called with a ``"bias"`` positional scheme: that path needs the attention weights
         for the scheme's value term, so such a mixer cannot override this hook.
         """
-        scale = self.logit_scale * self.cfg.head_dim**-0.5
         return softmax_attention(
-            q, keys, values, mask=mask, bias=bias, scale=scale, sink_logit=sink, impl=self.impl
+            q,
+            keys,
+            values,
+            mask=mask,
+            bias=bias,
+            scale=self._softmax_scale(),
+            sink_logit=sink,
+            impl=self.impl,
         )
+
+    def _softmax_scale(self) -> float:
+        """The softmax scale ``logit_scale * head_dim ** -0.5``, shared by every attention map."""
+        return self.logit_scale * self.cfg.head_dim**-0.5
 
     def _cache_step(
         self, k: Tensor, v: Tensor, positions: Tensor, cache: Cache
