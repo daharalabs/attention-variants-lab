@@ -28,7 +28,7 @@ Table 1 (p. 6): self-attention O(n²·d) per layer, O(1) sequential operations, 
 Default for any sequence model up to the context length where n² dominates; it is the reference every variant is measured against.
 
 ## Implementation notes for our PyTorch reproduction
-- Base: N = 6, d_model = 512, d_ff = 2048, h = 8, P_drop = 0.1, label smoothing 0.1; big: d_model 1024, d_ff 4096, h = 16, P_drop 0.3 (Table 3, p. 9).
+- Base: N = 6, d_model = 512, d_ff = 2048, h = 8, P_drop = 0.1, label smoothing 0.1; big: d_model 1024, d_ff 4096, h = 16, P_drop 0.3 (Table 3, p. 9). The En-Fr big model used P_drop = 0.1 instead of 0.3 (§6.1, p. 8).
 - Adam β₁ = 0.9, β₂ = 0.98, ε = 1e-9; `lrate = d_model^-0.5 · min(step^-0.5, step · warmup^-1.5)`, warmup = 4000 (p. 7).
 - Post-layer-norm residual blocks `LayerNorm(x + Sublayer(x))`; dropout on each sub-layer output and on embeddings + positions (p. 8).
 - Embedding and pre-softmax weights shared, embeddings multiplied by √d_model (p. 5).
@@ -36,7 +36,7 @@ Default for any sequence model up to the context length where n² dominates; it 
 - Footnote on p. 4: the √d_k argument assumes components with mean 0 and variance 1.
 
 ## Reported results worth reproducing
-WMT'14 En-De BLEU 27.3 (base) and 28.4 (big); En-Fr 38.1 (base) and 41.8 (big) in 3.5 days on 8 P100s; training FLOPs 3.3e18 (base En-De) and 2.3e19 (big) (Table 2, p. 8). Ablation (Table 3): single head 0.9 BLEU below the best setting; shrinking d_k hurts.
+WMT'14 En-De BLEU 27.3 (base) and 28.4 (big); En-Fr 38.1 (base) and 41.8 (big) in 3.5 days on 8 P100s; training FLOPs 3.3e18 (base En-De) and 2.3e19 (big) (Table 2, p. 8). The §6.1 body text says the En-Fr big BLEU is 41.0, while Table 2 and the abstract say 41.8; the paper is internally inconsistent, and Table 2 is used here. Ablation (Table 3): single head 0.9 BLEU below the best setting; shrinking d_k hurts.
 
 ## Connections
 - Fixed from earlier work: recurrence (sequential), Bahdanau's additive scoring (slower than a matrix multiply), Luong's unscaled dot product.

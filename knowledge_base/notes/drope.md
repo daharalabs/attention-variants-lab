@@ -27,7 +27,7 @@ Recalibration procedure (p. 9, 30, 33):
 Identical to the base model's attention: dense `O(T^2)`; no extra parameters; decode cache is the usual KV cache. Removing RoPE also removes the per-step rotation.
 
 ## What it buys / what it costs
-Buys: zero-shot context extension without long-context fine-tuning; recalibration costs 0.8% of SmolLM's original budget to recover over 95% of performance (<5B tokens, p. 10); Llama2-7B recalibrated on 20B tokens, which is 0.5% of its pretraining budget (p. 11).
+Buys: zero-shot context extension without long-context fine-tuning; recalibration costs 0.8% of SmolLM's original budget to recover over 95% of performance (<5B tokens, p. 10); Llama2-7B recalibrated on 20B tokens (p. 11). The paper calls that 0.5% of Llama 2's pretraining budget, but it assumes 4T tokens there; Llama 2 was trained on 2T (arXiv 2307.09288), so 20B is about 1%.
 Costs: still quadratic attention; a recalibration phase with a loss spike; needs a softmax-temperature scalar at inference; evidence is on dense RoPE transformers up to 7B (the LightningLM report notes this limit, p. 17 of 2606.07404); NoPE offers no explicit recency bias, so short-context robustness depends on recalibration quality.
 
 ## When I would pick it

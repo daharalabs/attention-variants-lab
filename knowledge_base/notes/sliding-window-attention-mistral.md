@@ -7,7 +7,7 @@ Jiang, Sablayrolles, Mensch, Bamford, Chaplot, de las Casas, Bressand, Lengyel, 
 Vanilla attention costs O(T^2) and its KV cache grows with T, which hurts latency and batch size at inference (Fig. 1 caption, p. 2). Open 7B-13B models needed to serve long inputs cheaply.
 
 ## Mechanism
-Plain words: each token attends only to the previous W tokens (and itself) at every layer. Because layers stack, information still travels W tokens per layer, so after k layers a token can be influenced by input at distance up to k * W. With W = 4096 and 32 layers the theoretical span is about 131K tokens (p. 2). The cache is a ring buffer of size W: keys/values for position i go to slot `i mod W`.
+Plain words: each token attends to at most W tokens at every layer: itself and the W-1 before it, matching the mask below (the paper says "at most W tokens", Fig. 1 caption, p. 2). Because layers stack, information still travels about W tokens per layer, so after k layers a token can be influenced by input at distance up to roughly k * W (the paper states W x k, p. 2). With W = 4096 and 32 layers the theoretical span is about 131K tokens (p. 2). The cache is a ring buffer of size W: keys/values for position i go to slot `i mod W`.
 Mask for query i, key j: allowed iff `i - W < j <= i` (causal and within window). Shapes: `Q: [B, H=32, T, 128]`, `K, V: [B, H_kv=8, T, 128]` (GQA with 4 query heads per KV head, Table 1, p. 2).
 Pre-fill chunking (Fig. 3, p. 3): process the prompt in chunks of size W; each chunk attends to itself causally and to the cache with the window mask.
 

@@ -18,7 +18,7 @@ $$O=\mathrm{softmax}(QK^\top+\text{mask})V\ \ [\text{b,h,n,v}],\quad Y=\mathrm{e
 Shapes: `X [b, n, d]`, `P_q [h, d, k]`, `P_k [d, k]` (shared), `P_v [d, v]` (shared), `P_o [h, d, v]` (p. 5). The paper omits the 1/√d_k scale because it can be folded into the projections (p. 2).
 
 ## Complexity
-Training compute Θ(b n d²), unchanged. Decode memory access per step falls: the ratio of memory access to arithmetic goes from Θ(1/k + 1/(bn)) style terms with an `n/d` term to Θ(1/d + n/(dh) + 1/b), "reduced by a factor of h" for the `n/d` term (pp. 3, 6). KV-cache bytes per token: multi-head `2·L·h·d_k·bytes`; MQA `2·L·d_k·bytes` (÷ h). Example with the paper's baseline (h = 8, d_k = 128, per attention layer, fp16): 4,096 B per token per layer vs 512 B (my arithmetic).
+Training compute Θ(b n d²), unchanged. Incremental decoding, ratio of memory access to arithmetic: multi-head is Θ(n/d + 1/b) (§2.4.1, p. 4); multi-query is Θ(1/d + n/(dh) + 1/b) (§3.1, p. 6), so the offending n/d term falls by a factor of h. KV-cache bytes per token: multi-head `2·L·h·d_k·bytes`; MQA `2·L·d_k·bytes` (÷ h). Example with the paper's baseline (h = 8, d_k = 128, per attention layer, fp16): 4,096 B per token per layer vs 512 B (my arithmetic).
 
 ## What it buys / what it costs
 - Buys: decoder step time 47 ms -> 3.9 ms on their TPUv2 setup (p. 7); amortised decoder inference 46 -> 3.8 µs per token (Table 2, p. 8); training time unchanged (13.0 vs 13.2 µs).
