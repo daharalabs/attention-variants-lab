@@ -30,6 +30,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# CPU-only PyTorch wheel from the PyTorch CPU index (small; used by CI). Conflicts with `gpu`.
+cpu = ["torch>=2.4"]
 # CUDA-only kernels (Triton). Never required for the test suite.
 gpu = ["flash-linear-attention"]
 # Remote GPU experiment runner.
@@ -62,16 +64,19 @@ packages = ["src/attnlab"]
 include = ["src/attnlab", "tests", "README.md", "LICENSE", "CHANGELOG.md", "pyproject.toml"]
 
 # --- uv -------------------------------------------------------------------
-# On Linux, resolve torch from the PyTorch CPU index so CI installs a small
-# CPU-only wheel. macOS uses the default PyPI wheels (CPU + MPS). GPU runs on
-# Modal install CUDA torch inside the container image instead (see CONTRIBUTING.md).
+# Plain `uv sync` resolves torch from PyPI (CUDA build on Linux, CPU/MPS on macOS).
+# `--extra cpu` switches torch to the PyTorch CPU index for a small CPU-only install
+# (CI does this). The cpu and gpu extras are mutually exclusive.
+[tool.uv]
+conflicts = [[{ extra = "cpu" }, { extra = "gpu" }]]
+
 [[tool.uv.index]]
 name = "pytorch-cpu"
 url = "https://download.pytorch.org/whl/cpu"
 explicit = true
 
 [tool.uv.sources]
-torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+torch = [{ index = "pytorch-cpu", extra = "cpu" }]
 
 # --- ruff -----------------------------------------------------------------
 [tool.ruff]
