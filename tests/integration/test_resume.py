@@ -11,10 +11,11 @@ import pytest
 import torch
 from torch import Tensor
 
+from attnlab.data.shards import meta_sha256
 from attnlab.models.decoder import DecoderLM
 from attnlab.train import loop
 from attnlab.train.__main__ import main
-from attnlab.train.checkpoint import restore_training
+from attnlab.train.checkpoint import restore_training, save_checkpoint
 from attnlab.train.config import RunConfig, load_config
 from attnlab.train.loop import train
 from attnlab.train.optim import build_optimizer
@@ -95,7 +96,11 @@ def test_resume_mid_interval_matches_uninterrupted(tmp_path: Path) -> None:
         resumed["metrics"]["history"][-1]["train_loss"], abs=1e-9
     )
     ckpt_dir = tmp_path / "a" / "checkpoints" / "smoke" / "smoke"
-    assert resumed["resumes"] == [{"step": 6, "checkpoint": str(ckpt_dir / "step_6.pt")}]
+    (entry,) = resumed["resumes"]
+    assert (entry["step"], entry["checkpoint"]) == (6, str(ckpt_dir / "step_6.pt"))
+    assert entry["git_commit"] == resumed["git_commit"]  # this session's provenance
+    assert entry["git_dirty"] == resumed["git_dirty"]
+    assert entry["data_meta_sha256"] == meta_sha256(FIXTURE) == resumed["data_meta_sha256"]
     assert reference["resumes"] == []
 
 
@@ -106,7 +111,7 @@ def test_resume_from_an_explicit_path(tmp_path: Path) -> None:
     resumed = _read(train(cfg))
     reference = _read(train(_smoke(tmp_path / "b", *MID_INTERVAL)))
     _assert_same_run(resumed, reference)
-    assert resumed["resumes"] == [{"step": 3, "checkpoint": str(step_3)}]
+    assert [(r["step"], r["checkpoint"]) for r in resumed["resumes"]] == [(3, str(step_3))]
 
 
 def test_resumed_twice_lists_both_resumes(tmp_path: Path) -> None:
@@ -137,7 +142,7 @@ def test_resume_from_the_final_checkpoint_runs_no_update(
     resumed = _read(train(_smoke(tmp_path, *MID_INTERVAL, "resume_from=latest")))
     assert calls == []
     _assert_same_run(resumed, done)
-    assert resumed["resumes"] == [{"step": 8, "checkpoint": done["checkpoint"]}]
+    assert [(r["step"], r["checkpoint"]) for r in resumed["resumes"]] == [(8, done["checkpoint"])]
 
 
 def test_latest_without_checkpoint_starts_fresh(tmp_path: Path) -> None:
@@ -286,3 +291,43 @@ def test_cli_resume_flag(tmp_path: Path) -> None:
     obj = _read(tmp_path / "results" / "smoke" / "smoke.json")
     assert obj["config"]["resume_from"] == "latest"
     assert obj["resumes"] == []
+
+
+def test_pruning_keeps_the_file_just_written_after_a_resume_from_an_older_one(
+    tmp_path: Path,
+) -> None:
+    # A stale step_14.pt (left by an earlier attempt) outranks every file this run writes, so
+    # with keep_last_checkpoints=1 the pruning would pick the file just written as the one to
+    # delete. It must be protected.
+    overrides = (
+        "train.max_steps=8",
+        "train.eval_every=4",
+        "train.checkpoint_every=2",
+        "train.keep_last_checkpoints=1",
+    )
+    cfg = _interrupted(tmp_path, *overrides, stop=4)
+    run_dir = tmp_path / "checkpoints" / "smoke" / "smoke"
+    assert sorted(p.name for p in run_dir.iterdir()) == ["step_4.pt"]
+    (run_dir / "step_14.pt").write_bytes((run_dir / "step_4.pt").read_bytes())
+    cfg.resume_from = str(run_dir / "step_4.pt")
+    seen: list[tuple[str, bool]] = []
+    train(cfg, on_checkpoint=lambda p: seen.append((p.name, p.is_file())))
+    assert seen == [("step_6.pt", True), ("final.pt", True)]
+    assert (run_dir / "step_6.pt").is_file()
+
+
+def test_checkpoint_without_loop_state_cannot_be_resumed(tmp_path: Path) -> None:
+    cfg = _smoke(tmp_path, *MID_INTERVAL)
+    model = DecoderLM(cfg.model)
+    run_dir = tmp_path / "checkpoints" / "smoke" / "smoke"
+    save_checkpoint(
+        run_dir / "step_3.pt",
+        model=model,
+        optimizer=build_optimizer(model, cfg.optim),
+        step=3,
+        cfg=cfg,
+    )
+    cfg.resume_from = "latest"
+    with pytest.raises(ValueError, match=r"step_3\.pt.*loop state"):
+        train(cfg)
+    assert not (tmp_path / "results").exists()

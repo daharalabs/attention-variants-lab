@@ -111,6 +111,16 @@ def test_validate_requires_train_loss_avg(tmp_path: Path) -> None:
         validate_run_result(obj)
 
 
+def _resume(step: int = 6) -> dict[str, Any]:
+    return {
+        "step": step,
+        "checkpoint": f"ckpt/step_{step}.pt",
+        "git_commit": "c0ffee",
+        "git_dirty": False,
+        "data_meta_sha256": None,
+    }
+
+
 def test_validate_requires_resumes(tmp_path: Path) -> None:
     _, obj = _written(tmp_path)
     assert obj["resumes"] == []  # an uninterrupted run
@@ -120,9 +130,9 @@ def test_validate_requires_resumes(tmp_path: Path) -> None:
     obj["resumes"] = "none"
     with pytest.raises(ValueError, match="resumes"):
         validate_run_result(obj)
-    obj["resumes"] = [{"step": 6, "checkpoint": "ckpt/step_6.pt"}]
+    obj["resumes"] = [_resume()]
     validate_run_result(obj)
-    obj["resumes"] = [{"step": "6", "checkpoint": "ckpt/step_6.pt"}]
+    obj["resumes"] = [{**_resume(), "step": "6"}]
     with pytest.raises(ValueError, match=r"resumes\[0\]\.step"):
         validate_run_result(obj)
     obj["resumes"] = [{"step": 6}]
@@ -130,8 +140,21 @@ def test_validate_requires_resumes(tmp_path: Path) -> None:
         validate_run_result(obj)
 
 
+@pytest.mark.parametrize("key", ["git_commit", "git_dirty", "data_meta_sha256"])
+def test_each_resume_records_its_session_provenance(tmp_path: Path, key: str) -> None:
+    _, obj = _written(tmp_path)
+    obj["resumes"] = [_resume()]
+    validate_run_result(obj)
+    del obj["resumes"][0][key]
+    with pytest.raises(ValueError, match=rf"resumes\[0\]\.{key}"):
+        validate_run_result(obj)
+    obj["resumes"][0][key] = 5
+    with pytest.raises(ValueError, match=rf"resumes\[0\]\.{key}"):
+        validate_run_result(obj)
+
+
 def test_written_resumes_are_recorded(tmp_path: Path) -> None:
-    resumes = [{"step": 4, "checkpoint": "c/step_4.pt"}, {"step": 8, "checkpoint": "c/step_8.pt"}]
+    resumes = [_resume(4), _resume(8)]
     path = write_run_result(
         _cfg(tmp_path),
         _metrics(),

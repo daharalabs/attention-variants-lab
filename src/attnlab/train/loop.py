@@ -205,7 +205,9 @@ def train(cfg: RunConfig, *, on_checkpoint: Callable[[Path], None] | None = None
     checkpoint's config must equal ``cfg`` once ``transforms`` are applied, ``resume_from``
     aside, or it raises before any update. The weights come from the checkpoint, so
     ``init_from`` is not loaded again; ``transforms`` still run (the checkpoint already holds
-    the transformed layout). The results JSON lists each restart under ``resumes``.
+    the transformed layout). The results JSON lists each restart under ``resumes``, with the git
+    commit, dirty flag and data hash of the session that did the resuming (the top-level fields
+    describe the last session only).
 
     ``cfg.transforms`` (for example DroPE) are applied to the model after ``init_from`` is
     loaded; the checkpoints and results JSON then record the transformed model config.
@@ -282,12 +284,26 @@ def train(cfg: RunConfig, *, on_checkpoint: Callable[[Path], None] | None = None
         start, _, state = restore_training(
             resume_path, model=model, optimizer=optimizer, check_config=require_same_config
         )
+        if not state:
+            raise ValueError(
+                f"cannot resume from {resume_path}: it carries no loop state (it was saved "
+                "without any, so the history and the loss window cannot be restored)"
+            )
         history = list(state["history"])
         train_seconds = float(state["train_seconds"])
         interval_loss_sum = float(state["interval_loss_sum"])
         interval_updates = int(state["interval_updates"])
         resumes = [dict(r) for r in state["resumes"]]
-        resumes.append({"step": start, "checkpoint": str(resume_path)})
+        resumes.append(
+            {
+                "step": start,
+                "checkpoint": str(resume_path),
+                # this session's provenance: the final result file describes only the last one
+                "git_commit": git["commit"],
+                "git_dirty": git["dirty"],
+                "data_meta_sha256": meta_sha256(Path(cfg.data.data_dir)),
+            }
+        )
         last_checkpoint = resume_path
         if history and history[-1]["val_loss"] is not None:
             # the numbers of the last evaluation: all a run resumed from final.pt reports
@@ -423,7 +439,7 @@ def train(cfg: RunConfig, *, on_checkpoint: Callable[[Path], None] | None = None
                 loop_state=loop_state(),
             )
             if t.keep_last_checkpoints > 0:
-                prune_checkpoints(ckpt_dir, t.keep_last_checkpoints)
+                prune_checkpoints(ckpt_dir, t.keep_last_checkpoints, protect=last_checkpoint)
             if on_checkpoint is not None:
                 on_checkpoint(last_checkpoint)
             clock = time.perf_counter()

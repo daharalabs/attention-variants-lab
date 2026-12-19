@@ -111,8 +111,11 @@ def validate_run_result(obj: dict[str, Any]) -> None:
     ``num_non_embedding_params`` (ints) and a non-empty ``history`` of
     ``{step, train_loss, train_loss_avg, val_loss | None, lr}`` entries
     (``train_loss_avg`` is the mean training loss over the updates since the previous entry).
-    ``resumes`` is a list of ``{step, checkpoint}`` (int, str): one entry per time the run was
-    restarted from a checkpoint, ``[]`` for a run that was never interrupted.
+    ``resumes`` is a list of ``{step, checkpoint, git_commit, git_dirty, data_meta_sha256}``
+    (int, str, str, bool, str or ``None``): one entry per time the run was restarted from a
+    checkpoint, with the code and data of the session that restarted it (the top-level
+    ``git_commit``, ``git_dirty`` and ``data_meta_sha256`` describe the last session only);
+    ``[]`` for a run that was never interrupted.
     Optional: ``metrics.peak_memory_bytes`` (int or ``None``) and ``checkpoint`` (str).
     """
     if not isinstance(obj, dict):
@@ -133,7 +136,17 @@ def validate_run_result(obj: dict[str, Any]) -> None:
         if not isinstance(resume, dict):
             raise ValueError(f"run result field 'resumes[{i}]' must be an object")
         _check(resume, "step", _is_int, "an integer", f"resumes[{i}].")
-        _check(resume, "checkpoint", lambda v: isinstance(v, str), "a string", f"resumes[{i}].")
+        where = f"resumes[{i}]."
+        _check(resume, "checkpoint", lambda v: isinstance(v, str), "a string", where)
+        _check(resume, "git_commit", lambda v: isinstance(v, str), "a string", where)
+        _check(resume, "git_dirty", lambda v: isinstance(v, bool), "true or false", where)
+        _check(
+            resume,
+            "data_meta_sha256",
+            lambda v: v is None or isinstance(v, str),
+            "a string or null",
+            where,
+        )
     metrics = _check(obj, "metrics", lambda v: isinstance(v, dict), "an object")
 
     for key in (
@@ -190,7 +203,8 @@ def write_run_result(
     shards) and the full config to ``metrics`` and the timestamps. ``git`` is the
     :func:`git_info` captured when the run started; it is read now only if omitted. Nothing is
     written if validation fails. ``resumes`` lists the checkpoints the run was restarted from,
-    as ``{"step": int, "checkpoint": str}``, oldest first (empty if it never was).
+    as ``{"step", "checkpoint", "git_commit", "git_dirty", "data_meta_sha256"}``, oldest first
+    (empty if it never was).
     """
     obj: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,

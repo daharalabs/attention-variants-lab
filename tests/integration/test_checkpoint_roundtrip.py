@@ -195,3 +195,39 @@ def test_prune_zero_keeps_everything(tmp_path: Path) -> None:
     assert prune_checkpoints(run_dir, 0) == []
     assert len(list(run_dir.iterdir())) == 2
     assert prune_checkpoints(tmp_path / "missing", 2) == []
+
+
+def test_a_failed_save_leaves_the_previous_checkpoint_intact(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_dir = tmp_path / "run"
+    cfg = _cfg()
+    model = DecoderLM(MODEL)
+    opt = build_optimizer(model, cfg.optim)
+    save_checkpoint(run_dir / "step_3.pt", model=model, optimizer=opt, step=3, cfg=cfg)
+    before = (run_dir / "step_3.pt").read_bytes()
+
+    real_save = torch.save
+
+    def dying_save(obj: Any, f: Any, *args: Any, **kwargs: Any) -> None:
+        Path(f).write_bytes(b"half a checkpoint")  # the process is killed mid-write
+        raise OSError("disk full")
+
+    monkeypatch.setattr(torch, "save", dying_save)
+    with pytest.raises(OSError, match="disk full"):
+        save_checkpoint(run_dir / "step_6.pt", model=model, optimizer=opt, step=6, cfg=cfg)
+    monkeypatch.setattr(torch, "save", real_save)
+
+    assert not (run_dir / "step_6.pt").exists()
+    assert latest_checkpoint(run_dir) == run_dir / "step_3.pt"  # the .tmp is never a candidate
+    assert (run_dir / "step_3.pt").read_bytes() == before
+    step, _, _ = restore_training(run_dir / "step_3.pt", model=DecoderLM(MODEL), optimizer=opt)
+    assert step == 3
+
+
+def test_prune_never_deletes_the_protected_path(tmp_path: Path) -> None:
+    run_dir = tmp_path / "run"
+    _touch(run_dir, "step_6.pt", "step_9.pt", "step_12.pt", "final.pt")
+    removed = prune_checkpoints(run_dir, 1, protect=run_dir / "step_6.pt")
+    assert [p.name for p in removed] == ["step_9.pt"]
+    assert sorted(p.name for p in run_dir.iterdir()) == ["final.pt", "step_12.pt", "step_6.pt"]

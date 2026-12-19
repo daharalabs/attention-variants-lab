@@ -44,7 +44,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   checkpoint with the same final numbers, including from the middle of an eval window; a
   checkpoint saved from a different config is refused with the first differing key before any
   update. `train()` takes an `on_checkpoint` callback, and the results JSON gains a required
-  top-level `resumes` list (empty for an uninterrupted run) (#25).
+  top-level `resumes` list (empty for an uninterrupted run) whose entries record the git commit,
+  dirty flag and data hash of the session that resumed; pruning never deletes the checkpoint just
+  written, and a checkpoint saved without loop state is refused with a clear error (#25).
 
 ## [0.2.0] - 2026-12-19
 

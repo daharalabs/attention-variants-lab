@@ -150,7 +150,7 @@ make test                     # unit, integration and regression tests
 uv run python -m attnlab.train --config configs/smoke.yaml --set results_dir=$(mktemp -d)
 ```
 
-The last command trains a 2-layer model on a tiny committed corpus for 40 CPU steps (a few seconds) and prints the path of the results JSON.
+The last command trains a 2-layer model on a tiny committed corpus for 40 CPU steps (a few seconds) and prints the path of the results JSON. A run that was interrupted continues from its newest checkpoint with the same command plus `--resume latest`, and finishes with the numbers the uninterrupted run would have had.
 
 ## Development
 
