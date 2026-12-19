@@ -44,3 +44,25 @@ def test_rows_are_chronological_and_flag_unverified() -> None:
     assert text.index("2019-11-06") < text.index("2023-05-22")
     assert "2019-11-06 ⚠︎ unverified" in text
     assert "[GQA](notes/gqa.md)" in text  # falls back to the title when mechanism is missing
+
+
+def test_main_writes_utf8_and_check_detects_staleness(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    entries = [_entry("gqa", date(2023, 5, 22), verified=False)]
+    out = tmp_path / "knowledge_base" / "README.md"
+    out.parent.mkdir()
+    monkeypatch.setattr(build_kb_index, "ROOT", tmp_path)
+    monkeypatch.setattr(build_kb_index, "OUT", out)
+    monkeypatch.setattr(build_kb_index, "load_registry", lambda: entries)
+
+    assert build_kb_index.main(["--check"]) == 1  # missing file counts as stale
+    assert build_kb_index.main([]) == 0
+    # The header has en dashes and the unverified flag has U+FE0E: explicit UTF-8, not the locale.
+    assert out.read_bytes() == build_kb_index.render(entries).encode("utf-8")
+    assert "⚠︎".encode() in out.read_bytes()
+    assert build_kb_index.main(["--check"]) == 0
+    assert "up to date" in capsys.readouterr().out
+
+    out.write_text(out.read_text(encoding="utf-8") + "edited by hand\n", encoding="utf-8")
+    assert build_kb_index.main(["--check"]) == 1

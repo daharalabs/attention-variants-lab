@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date, datetime
 from pathlib import Path
 
 import pytest
@@ -135,3 +136,41 @@ def test_empty_registry_dir(tmp_path: Path) -> None:
     (tmp_path / "knowledge_base" / "registry").mkdir(parents=True)
     with pytest.raises(RegistryError, match="no era"):
         load_registry(tmp_path / "knowledge_base" / "registry")
+
+
+@pytest.mark.unit
+def test_bare_yaml_date_values_are_accepted(tmp_path: Path) -> None:
+    """An unquoted ``2017-06-12`` is parsed by YAML as ``datetime.date``, not a string."""
+    reg = make_kb(
+        tmp_path,
+        {"era1_a.yaml": [entry(arxiv_v1_date=date(2017, 6, 12), launch_date=date(2017, 6, 11))]},
+    )
+    text = (reg / "era1_a.yaml").read_text()
+    assert "arxiv_v1_date: 2017-06-12\n" in text  # unquoted: really a bare YAML date
+    (loaded,) = load_registry(reg)
+    assert loaded.arxiv_v1_date == date(2017, 6, 12)
+    assert loaded.launch_date == date(2017, 6, 11)
+
+
+@pytest.mark.unit
+def test_yaml_timestamp_is_rejected_as_a_date(tmp_path: Path) -> None:
+    """A date with a time of day is a ``datetime`` and must not pass as ``YYYY-MM-DD``."""
+    reg = make_kb(tmp_path, {"era1_a.yaml": [entry(launch_date=datetime(2017, 6, 12, 10, 30))]})
+    with pytest.raises(RegistryError, match=r"launch_date: .* is not a YYYY-MM-DD date"):
+        load_registry(reg)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("bad", ["1706.03762\n", "hep-th/9901001\n"])
+def test_arxiv_id_with_a_trailing_newline_is_rejected(tmp_path: Path, bad: str) -> None:
+    """``$`` would match before a trailing newline; the id pattern must end at ``\\Z``."""
+    reg = make_kb(tmp_path, {"era1_a.yaml": [entry(arxiv_id=bad)]})
+    with pytest.raises(RegistryError, match="not a bare arXiv id"):
+        load_registry(reg)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("good", ["1706.03762", "2104.09864", "hep-th/9901001", "cs.LG/0601001"])
+def test_arxiv_id_shapes_are_accepted(tmp_path: Path, good: str) -> None:
+    reg = make_kb(tmp_path, {"era1_a.yaml": [entry(arxiv_id=good)]})
+    assert load_registry(reg)[0].arxiv_id == good
