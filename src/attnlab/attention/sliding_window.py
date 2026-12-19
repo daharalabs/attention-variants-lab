@@ -38,7 +38,7 @@ from torch import Tensor
 
 from attnlab.attention.base import MixerConfig
 from attnlab.attention.cache import Cache, RingKVCache
-from attnlab.attention.core import build_mask, softmax_attention
+from attnlab.attention.core import build_mask
 from attnlab.attention.mha import MHA
 from attnlab.attention.registry import register_mixer
 from attnlab.positional.base import PositionalScheme
@@ -54,11 +54,9 @@ class SlidingWindow(MHA):
             256; Mistral uses 4096, gpt-oss 128).
         sink_logit, qk_norm, impl: as in :class:`~attnlab.attention.mha.MHA`.
 
-    Only rotary or no positional scheme is accepted: a score-bias scheme is not wired to the
-    ring cache's returned positions yet.
+    Everything else (projections, rotation, positional bias, sink) is inherited from
+    :class:`~attnlab.attention.mha.MHA`; this class only swaps the cache and the mask.
     """
-
-    accepts = frozenset({"none", "rotary"})
 
     def __init__(
         self,
@@ -76,34 +74,20 @@ class SlidingWindow(MHA):
         super().__init__(cfg, pos, layer_idx, sink_logit=sink_logit, qk_norm=qk_norm, impl=impl)
         self.window = window
 
-    def forward(
-        self, x: Tensor, positions: Tensor, cache: Cache | None = None
-    ) -> tuple[Tensor, Cache | None]:
-        self.aux_loss = None
-        B, T, _ = x.shape
-        d = self.cfg.head_dim
-        q = self.W_q(x).view(B, T, self.cfg.n_heads, d).transpose(1, 2)
-        k = self.W_k(x).view(B, T, self.n_kv_heads, d).transpose(1, 2)
-        v = self.W_v(x).view(B, T, self.n_kv_heads, d).transpose(1, 2)
-        if self.q_norm is not None and self.k_norm is not None:
-            q, k = self.q_norm(q), self.k_norm(k)
-        q = self.pos.rotate(q, positions)
-        k = self.pos.rotate(k, positions)
-
+    def _cache_step(
+        self, k: Tensor, v: Tensor, positions: Tensor, cache: Cache | None
+    ) -> tuple[Tensor, Tensor, Tensor]:
         if cache is None:
-            keys, values, k_positions = k, v, positions
-        else:
-            assert isinstance(cache, RingKVCache), "SlidingWindow needs a RingKVCache"
-            # Keys come back in position order with their absolute positions, so the mask
-            # below never depends on which ring slot an entry sits in.
-            keys, values, k_positions = cache.append(k, v)
-            assert values is not None
+            return k, v, positions
+        assert isinstance(cache, RingKVCache), "SlidingWindow needs a RingKVCache"
+        # Keys come back in position order with their absolute positions, so the mask never
+        # depends on which ring slot an entry sits in.
+        keys, values, k_positions = cache.append(k, v)
+        assert values is not None
+        return keys, values, k_positions
 
-        mask = build_mask(positions, k_positions, window=self.window)
-        out = softmax_attention(
-            q, keys, values, mask=mask, sink_logit=self.sink_logit, impl=self.impl
-        )
-        return self.W_o(out.transpose(1, 2).reshape(B, T, -1)), cache
+    def _mask(self, q_pos: Tensor, k_pos: Tensor) -> Tensor:
+        return build_mask(q_pos, k_pos, window=self.window)
 
     def init_cache(self, batch: int, device: torch.device, dtype: torch.dtype) -> RingKVCache:
         return RingKVCache(window=self.window)

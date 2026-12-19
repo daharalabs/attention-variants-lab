@@ -122,15 +122,8 @@ class MHA(Mixer):
         q = self.pos.rotate(q, positions)
         k = self.pos.rotate(k, positions)
 
-        if cache is None:
-            keys, values, k_positions = k, v, positions
-        else:
-            assert isinstance(cache, KVCache), f"{type(self).__name__} needs a KVCache"
-            keys, values = cache.append(k, v)
-            assert values is not None
-            k_positions = torch.arange(cache.length, device=x.device)
-
-        mask = build_mask(positions, k_positions)
+        keys, values, k_positions = self._cache_step(k, v, positions, cache)
+        mask = self._mask(positions, k_positions)
         bias = self.pos.score_bias(q, positions, k_positions)
         sink = self.sink_logit
         if self.pos.kind == "bias":
@@ -152,6 +145,26 @@ class MHA(Mixer):
                 q, keys, values, mask=mask, bias=bias, sink_logit=sink, impl=self.impl
             )
         return self.W_o(out.transpose(1, 2).reshape(B, T, -1)), cache
+
+    def _cache_step(
+        self, k: Tensor, v: Tensor, positions: Tensor, cache: Cache | None
+    ) -> tuple[Tensor, Tensor, Tensor]:
+        """Hook: store the new (rotated) keys and values; return ``(keys, values, key_positions)``.
+
+        ``key_positions`` are the absolute positions of the returned keys. The default grows a
+        :class:`KVCache` (or, with no cache, uses the chunk itself); subclasses with another
+        cache layout override this and :meth:`init_cache` and inherit :meth:`forward`.
+        """
+        if cache is None:
+            return k, v, positions
+        assert isinstance(cache, KVCache), f"{type(self).__name__} needs a KVCache"
+        keys, values = cache.append(k, v)
+        assert values is not None
+        return keys, values, torch.arange(cache.length, device=k.device)
+
+    def _mask(self, q_pos: Tensor, k_pos: Tensor) -> Tensor:
+        """Hook: bool ``[Tq, Tk]``, True where a query may read a key (default: causal)."""
+        return build_mask(q_pos, k_pos)
 
     def init_cache(self, batch: int, device: torch.device, dtype: torch.dtype) -> Cache:
         return KVCache()
