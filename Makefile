@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup lint format typecheck test test-unit test-integration test-regression cov clean
+.PHONY: help setup lint format typecheck test test-unit test-integration test-regression cov figures clean
 
 UV ?= uv
 # Extra flags for `uv sync`, e.g. `make setup SYNC_ARGS="--extra cpu"` for a small CPU-only torch.
@@ -39,6 +39,9 @@ test-regression: ## Run regression tests only
 cov: ## Run all tests with a coverage report (also writes coverage.xml)
 	$(RUN) pytest \
 		--cov=attnlab --cov-report=term-missing --cov-report=xml
+
+figures: ## Regenerate the README figures in assets/readme (needs the figures dependency group)
+	$(RUN) --group figures python scripts/make_figures.py all
 
 clean: ## Remove caches and build artefacts
 	rm -rf .pytest_cache .ruff_cache .mypy_cache .hypothesis dist build htmlcov coverage.xml .coverage
