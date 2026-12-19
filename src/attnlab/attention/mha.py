@@ -92,6 +92,18 @@ class MHA(Mixer):
                 f"with n_heads={cfg.n_heads} (an unset n_kv_heads counts as n_heads): that is "
                 "full multi-head attention, so set n_kv_heads below n_heads or use 'mha'"
             )
+        if (
+            type(self)._rotation_positions is not MHA._rotation_positions
+            and pos.kind == "rotary"
+            and not self.cache_unrotated_keys
+        ):
+            raise TypeError(
+                f"{type(self).__name__} overrides _rotation_positions but keeps "
+                "cache_unrotated_keys = False: keys would be rotated at their true positions "
+                "before they are cached while queries are rotated at the re-indexed ones, which "
+                "gives silently wrong rotary scores. Set cache_unrotated_keys = True so keys "
+                "are rotated at read time with the same re-indexed positions."
+            )
         self.impl = impl
         d = cfg.head_dim
         self.W_q = nn.Linear(cfg.d_model, cfg.n_heads * d, bias=False)
@@ -127,7 +139,10 @@ class MHA(Mixer):
         if not self.cache_unrotated_keys:
             k = self.pos.rotate(k, positions)
 
-        keys, values, k_positions = self._cache_step(k, v, positions, cache)
+        if cache is None:
+            keys, values, k_positions = k, v, positions
+        else:
+            keys, values, k_positions = self._cache_step(k, v, positions, cache)
         mask = self._mask(positions, k_positions)
         rot_q_pos, rot_k_pos = self._rotation_positions(positions, k_positions, cache)
         q = self.pos.rotate(q, rot_q_pos)
@@ -157,18 +172,19 @@ class MHA(Mixer):
         return self.W_o(out.transpose(1, 2).reshape(B, T, -1)), cache
 
     def _cache_step(
-        self, k: Tensor, v: Tensor, positions: Tensor, cache: Cache | None
+        self, k: Tensor, v: Tensor, positions: Tensor, cache: Cache
     ) -> tuple[Tensor, Tensor, Tensor]:
         """Hook: store the new keys and values; return ``(keys, values, key_positions)``.
+
+        Only called when :meth:`forward` was given a cache; with no cache ``forward`` uses the
+        chunk's own keys, values and positions and never calls this.
 
         ``k`` is already rotated unless the class sets ``cache_unrotated_keys``.
 
         ``key_positions`` are the absolute positions of the returned keys. The default grows a
-        :class:`KVCache` (or, with no cache, uses the chunk itself); subclasses with another
-        cache layout override this and :meth:`init_cache` and inherit :meth:`forward`.
+        :class:`KVCache`; subclasses with another cache layout override this and
+        :meth:`init_cache` and inherit :meth:`forward`.
         """
-        if cache is None:
-            return k, v, positions
         assert isinstance(cache, KVCache), f"{type(self).__name__} needs a KVCache"
         keys, values = cache.append(k, v)
         assert values is not None
@@ -191,6 +207,9 @@ class MHA(Mixer):
         A mixer whose selection of keys depends on the content (top-k) returns a bool mask
         broadcastable to ``[B, H, Tq, Tk]`` that is a subset of ``mask``; softmax then runs
         over the selected keys only.
+
+        The selection sees ``q``, ``keys`` and ``bias`` only; a mixer that needs the hidden
+        state or its own key cache (a learned indexer) must extend this hook, not work around it.
         """
         return mask
 
@@ -203,6 +222,12 @@ class MHA(Mixer):
         the returned keys. The default returns both unchanged; a mixer whose cache is not
         contiguous can return re-indexed positions instead (StreamingLLM). The mask is always
         built from the true positions, never from these.
+
+        Only the queries and the score bias see these positions unless the class also sets
+        ``cache_unrotated_keys = True``: otherwise the keys were already rotated at their true
+        positions before they were cached, and the queries would be rotated at different ones.
+        The two must change together, so :meth:`__init__` raises ``TypeError`` for a rotary
+        scheme when a subclass overrides this hook and leaves ``cache_unrotated_keys`` False.
         """
         return q_pos, k_pos
 

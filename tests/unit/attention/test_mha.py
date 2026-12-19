@@ -14,6 +14,7 @@ from attnlab.attention.cache import KVCache
 from attnlab.attention.mha import GQA, MHA, MQA, StandardMHA
 from attnlab.attention.registry import build_mixer, mixer_class, mixer_names
 from attnlab.positional.base import NoPE, PositionalScheme
+from attnlab.positional.registry import build_positional
 
 pytestmark = pytest.mark.unit
 
@@ -278,3 +279,47 @@ def test_bias_scheme_adds_value_term(tiny_mixer_cfg: MixerConfig, make_mixer: Ma
 
 def test_unregistered_base_is_not_in_registry():
     assert "mha" in mixer_names() and MHA not in [mixer_class(n) for n in mixer_names()]
+
+
+class _ReindexingMHA(MHA):
+    """Throwaway (unregistered) subclass that re-indexes rotation positions."""
+
+    def _rotation_positions(self, q_pos, k_pos, cache):
+        return q_pos, k_pos
+
+
+class _ReindexingUnrotatedMHA(_ReindexingMHA):
+    cache_unrotated_keys = True
+
+
+def _build_direct(cls: type[MHA], cfg: MixerConfig, scheme: str) -> MHA:
+    pos = build_positional(scheme, d_model=32, n_heads=4, head_dim=8, max_seq_len=cfg.max_seq_len)
+    return cls(cfg, pos, 0)
+
+
+def test_rotation_positions_override_needs_unrotated_key_cache(tiny_mixer_cfg: MixerConfig):
+    """Keys rotated before the cache and queries rotated at re-indexed positions would give
+    silently wrong rotary scores, so building such a class is a TypeError."""
+    with pytest.raises(TypeError, match="cache_unrotated_keys"):
+        _build_direct(_ReindexingMHA, tiny_mixer_cfg, "rope")
+
+
+def test_rotation_positions_override_is_fine_when_keys_are_cached_unrotated(
+    tiny_mixer_cfg: MixerConfig,
+):
+    _build_direct(_ReindexingUnrotatedMHA, tiny_mixer_cfg, "rope")
+
+
+@pytest.mark.parametrize("scheme", ["nope", "alibi"])
+def test_rotation_positions_override_is_fine_without_rotary(
+    tiny_mixer_cfg: MixerConfig, scheme: str
+):
+    """No rotation of keys happens, so there is nothing to get out of step."""
+    _build_direct(_ReindexingMHA, tiny_mixer_cfg, scheme)
+
+
+def test_default_rotation_positions_build_with_rotary(tiny_mixer_cfg: MixerConfig):
+    class Plain(MHA):
+        pass
+
+    _build_direct(Plain, tiny_mixer_cfg, "rope")
