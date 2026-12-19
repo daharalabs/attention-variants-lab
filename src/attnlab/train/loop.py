@@ -3,8 +3,14 @@
 Per update it sets the learning rate from the schedule, runs ``grad_accum`` micro-batches
 (each: forward under autocast if a precision is set, cross-entropy plus the mixers' auxiliary
 loss, backward), clips the gradient norm and steps AdamW. Training batches come from a
-:class:`~attnlab.data.loader.TokenShardLoader`, whose batch is a pure function of
-``(seed, batch index)``: two runs that differ only in the mechanism see identical text.
+:class:`~attnlab.data.loader.BatchSource`: token shards
+(:class:`~attnlab.data.loader.TokenShardLoader`, ``data.source: shards``) or synthetic
+multi-query associative recall (:class:`~attnlab.data.synthetic.MQARBatches`,
+``data.source: mqar``). Either way a batch is a pure function of ``(seed, batch index)``: two
+runs that differ only in the mechanism see identical text (or identical recall examples). With
+MQAR only the answer positions carry a target (the rest are ``-100`` and skipped by the loss),
+so ``train_loss`` and ``val_loss`` are averages over answer positions, and the run ends by
+scoring recall: ``metrics.mqar_accuracy``.
 
 What the results JSON records (see :mod:`attnlab.train.results`):
 
@@ -61,9 +67,11 @@ import torch
 import torch.nn.functional as F
 from torch import Tensor
 
-from attnlab.data.loader import TokenShardLoader
+from attnlab.data.loader import BatchSource, TokenShardLoader
 from attnlab.data.shards import meta_sha256, read_meta, verify_shards
+from attnlab.data.synthetic import MQARBatches
 from attnlab.eval.metrics import validation_loss
+from attnlab.eval.recall import mqar_accuracy
 from attnlab.models.decoder import DecoderLM
 from attnlab.positional.extend import apply_transforms
 from attnlab.train.checkpoint import (
@@ -140,11 +148,41 @@ def _check_finite(
     return value
 
 
+def _make_sources(cfg: RunConfig) -> tuple[BatchSource, BatchSource]:
+    """The ``(train, validation)`` batch sources for ``cfg.data.source``.
+
+    Shards give two loaders over the same directory. MQAR gives one :class:`MQARBatches`
+    for both: its training and validation batches come from disjoint seed streams.
+    """
+    d = cfg.data
+    if d.source == "mqar":
+        assert d.mqar_kv_pairs is not None  # DataConfig guarantees it for this source
+        mqar = MQARBatches(d.batch_size, d.seq_len, d.mqar_kv_pairs, cfg.model.vocab_size, cfg.seed)
+        return mqar, mqar
+    assert d.data_dir is not None  # DataConfig guarantees it for this source
+    data_dir = Path(d.data_dir)
+    return (
+        TokenShardLoader(data_dir, "train", d.batch_size, d.seq_len, cfg.seed),
+        TokenShardLoader(data_dir, "val", d.batch_size, d.seq_len, cfg.seed),
+    )
+
+
+def _data_meta_sha256(cfg: RunConfig) -> str | None:
+    """SHA-256 of the shards' ``meta.json``; ``None`` for synthetic data (nothing to pin)."""
+    if cfg.data.data_dir is None:
+        return None
+    return meta_sha256(Path(cfg.data.data_dir))
+
+
 def _check_compatible(cfg: RunConfig) -> None:
     if cfg.data.seq_len > cfg.model.max_seq_len:
         raise ValueError(
             f"data.seq_len={cfg.data.seq_len} exceeds model.max_seq_len={cfg.model.max_seq_len}"
         )
+    if cfg.data.data_dir is None:
+        # MQAR: building the source checks that the pairs, length and vocabulary fit together.
+        _make_sources(cfg)
+        return
     # Content check of every shard (presence, length, SHA-256) and the dtype, before any
     # compute is spent on a truncated, edited or wrongly typed shard.
     verify_shards(Path(cfg.data.data_dir))
@@ -221,7 +259,9 @@ def train(cfg: RunConfig, *, on_checkpoint: Callable[[Path], None] | None = None
         ValueError: ``data.seq_len`` exceeds ``model.max_seq_len``, the model's vocabulary
             differs from the shards', or a shard is missing, truncated, edited (SHA-256) or
             not ``uint16``, or ``resume_from``'s checkpoint was saved from a different config
-            (the message names the first differing dotted key).
+            (the message names the first differing dotted key). With ``data.source: mqar``,
+            ``data.mqar_kv_pairs``, ``data.seq_len`` and ``model.vocab_size`` do not fit
+            together (see :func:`~attnlab.data.synthetic.make_mqar`).
         RuntimeError: the training loss, the gradient norm or the validation loss became
             non-finite; the message names the step and the last checkpoint this run wrote.
     """
@@ -250,11 +290,7 @@ def train(cfg: RunConfig, *, on_checkpoint: Callable[[Path], None] | None = None
     apply_transforms(model, cfg.transforms)  # after loading: the checkpoint has the old layout
     optimizer = build_optimizer(model, cfg.optim)
 
-    data_dir = Path(cfg.data.data_dir)
-    train_loader = TokenShardLoader(
-        data_dir, "train", cfg.data.batch_size, cfg.data.seq_len, cfg.seed
-    )
-    val_loader = TokenShardLoader(data_dir, "val", cfg.data.batch_size, cfg.data.seq_len, cfg.seed)
+    train_loader, val_loader = _make_sources(cfg)
     final_path = ckpt_dir / "final.pt"
 
     t, o = cfg.train, cfg.optim
@@ -301,7 +337,7 @@ def train(cfg: RunConfig, *, on_checkpoint: Callable[[Path], None] | None = None
                 # this session's provenance: the final result file describes only the last one
                 "git_commit": git["commit"],
                 "git_dirty": git["dirty"],
-                "data_meta_sha256": meta_sha256(Path(cfg.data.data_dir)),
+                "data_meta_sha256": _data_meta_sha256(cfg),
             }
         )
         last_checkpoint = resume_path
@@ -472,13 +508,19 @@ def train(cfg: RunConfig, *, on_checkpoint: Callable[[Path], None] | None = None
         ),
         "history": history,
     }
+    if cfg.data.source == "mqar":
+        metrics["mqar_accuracy"] = mqar_accuracy(
+            model,
+            val_loader.val_batches(t.eval_batches),
+            autocast_dtype=autocast_dtype,
+        )
     return write_run_result(
         cfg,
         metrics,
         started_at=started_at,
         finished_at=_now(),
         device=str(device),
-        data_meta_sha256=meta_sha256(data_dir),
+        data_meta_sha256=_data_meta_sha256(cfg),
         checkpoint=str(final_path),
         git=git,
         resumes=resumes,

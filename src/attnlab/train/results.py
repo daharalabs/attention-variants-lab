@@ -119,7 +119,8 @@ def validate_run_result(obj: dict[str, Any]) -> None:
     ``softmax_impls`` is a list of str: the sorted distinct ``impl`` of the model's mixers
     (``[]`` when none has one; MLA, NSA and CSA have no switch and always run the reference
     softmax), so a speed comparison can check that its arms used the same softmax.
-    Optional: ``metrics.peak_memory_bytes`` (int or ``None``) and ``checkpoint`` (str).
+    Optional: ``metrics.peak_memory_bytes`` (int or ``None``), ``metrics.mqar_accuracy`` (number;
+    runs trained on synthetic MQAR only) and ``checkpoint`` (str).
     """
     if not isinstance(obj, dict):
         raise ValueError("run result must be a JSON object")
@@ -176,6 +177,8 @@ def validate_run_result(obj: dict[str, Any]) -> None:
             "an integer or null",
             "metrics.",
         )
+    if "mqar_accuracy" in metrics:
+        _check(metrics, "mqar_accuracy", _is_float, "a number", "metrics.")
     history = _check(
         metrics,
         "history",
@@ -210,11 +213,11 @@ def write_run_result(
 
     Adds the schema version, seed, git commit and dirty flag, torch and numpy versions, the
     SHA-256 of the dataset's ``meta.json`` (``data_meta_sha256``; ``None`` if the run read no
-    shards) and the full config to ``metrics`` and the timestamps. ``git`` is the
-    :func:`git_info` captured when the run started; it is read now only if omitted. Nothing is
-    written if validation fails. ``resumes`` lists the checkpoints the run was restarted from,
-    as ``{"step", "checkpoint", "git_commit", "git_dirty", "data_meta_sha256"}``, oldest first
-    (empty if it never was).
+    shards, as with synthetic MQAR) and the full config to ``metrics`` and the timestamps.
+    ``git`` is the :func:`git_info` captured when the run started; it is read now only if
+    omitted. Nothing is written if validation fails. ``resumes`` lists the checkpoints the run
+    was restarted from, as ``{"step", "checkpoint", "git_commit", "git_dirty",
+    "data_meta_sha256"}``, oldest first (empty if it never was).
     """
     obj: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,

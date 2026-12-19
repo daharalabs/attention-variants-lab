@@ -11,13 +11,31 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Protocol
 
 import numpy as np
 import torch
 from torch import Tensor
 
 from attnlab.data.shards import check_shard_size, read_meta, read_shard
+
+
+class BatchSource(Protocol):
+    """What the training loop needs from a data source: batches by step, and validation batches.
+
+    :class:`TokenShardLoader` and :class:`~attnlab.data.synthetic.MQARBatches` both satisfy it.
+    ``batch(step)`` must be a pure function of the source's seed and ``step`` (so a resumed run
+    sees the batch it would have seen); both methods return ``(inputs, targets)`` int64 tensors
+    of equal shape, where a target of ``-100`` is not scored.
+    """
+
+    def batch(self, step: int) -> tuple[Tensor, Tensor]:
+        """Training batch number ``step``."""
+        ...
+
+    def val_batches(self, max_batches: int | None) -> Iterator[tuple[Tensor, Tensor]]:
+        """Up to ``max_batches`` validation batches, the same on every call."""
+        ...
 
 
 class TokenShardLoader:

@@ -19,8 +19,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   positions of any MQAR batches) and `passkey_accuracy` (greedy passkey retrieval per length and
   needle depth, exact token match); `attnlab.data.synthetic.MQARBatches` serves MQAR training and
   validation batches as a pure function of `(seed, step)` (#39).
+- Training: `data.source: mqar` (with `data.mqar_kv_pairs`, and no `data.data_dir`) trains the
+  loop on synthetic multi-query associative recall and records `metrics.mqar_accuracy` at the end
+  of the run; `configs/mqar_smoke.yaml` is a seconds-long example. `data.data_dir` is now
+  optional in the config (required for the default `source: shards`), and the data source is a
+  small `BatchSource` protocol that both the shard loader and `MQARBatches` satisfy (#39).
 ### Changed
 
+- Evaluation: `validation_loss` now averages over labelled positions only (targets of `-100` are
+  skipped and left out of the divisor; it used to divide by every position) and raises when no
+  position is labelled; text runs are unaffected (#39).
 - Data: `scripts/prepare_fineweb_edu.py` reads FineWeb-Edu at a pinned dataset commit and records
   the source (dataset, config, revision) in `meta.json`; `write_shard` refuses non-integer
   arrays; `meta_sha256` hashes `meta.json` so a run can name the dataset it used (#40).

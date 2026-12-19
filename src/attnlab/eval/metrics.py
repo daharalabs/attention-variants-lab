@@ -14,6 +14,7 @@ import torch
 import torch.nn.functional as F
 from torch import Tensor
 
+from attnlab.data.synthetic import IGNORE_INDEX
 from attnlab.models.decoder import DecoderLM
 
 
@@ -37,16 +38,21 @@ def validation_loss(
 ) -> float:
     """Token-weighted mean cross-entropy of ``model`` over ``(x, y)`` batches.
 
-    Every target token counts once, so batches of different sizes are weighted by how many
-    tokens they hold (a mean of per-batch means would not be). With ``autocast_dtype`` the
-    forward pass runs under ``torch.autocast``; the loss itself is summed in float32.
+    Every labelled target token counts once, so batches of different sizes are weighted by how
+    many tokens they hold (a mean of per-batch means would not be). A target of ``-100``
+    (:data:`~attnlab.data.synthetic.IGNORE_INDEX`) is not labelled: it adds nothing to the sum
+    and is not in the divisor, which matters for MQAR, where only the answer positions carry a
+    label. Text batches have no such targets, so every position counts. With ``autocast_dtype``
+    the forward pass runs under ``torch.autocast``; the loss itself is summed in float32.
 
     Raises:
-        ValueError: ``batches`` yielded nothing (there is no loss to report).
+        ValueError: ``batches`` yielded nothing, or no target in them is labelled (there is no
+            loss to report).
     """
     device = next(model.parameters()).device
     total = torch.zeros((), dtype=torch.float32, device=device)
-    n_tokens = 0
+    n_labelled = torch.zeros((), dtype=torch.int64, device=device)
+    n_batches = 0
     with evaluating(model):
         for x, y in batches:
             x, y = x.to(device), y.to(device)
@@ -57,10 +63,13 @@ def validation_loss(
             total += F.cross_entropy(
                 logits.reshape(-1, logits.shape[-1]).float(), y.reshape(-1), reduction="sum"
             )
-            n_tokens += y.numel()
-    if n_tokens == 0:
+            n_labelled += (y != IGNORE_INDEX).sum()
+            n_batches += 1
+    if n_batches == 0:
         raise ValueError("no validation batches")
-    return float(total.item() / n_tokens)
+    if int(n_labelled.item()) == 0:
+        raise ValueError("no labelled positions in the validation batches: every target is -100")
+    return float(total.item() / int(n_labelled.item()))
 
 
 def loss_by_position(model: DecoderLM, tokens: Tensor) -> Tensor:

@@ -1,0 +1,33 @@
+# MQAR smoke run: a 2-layer softmax model trains on multi-query associative recall (synthetic
+# key-value lookups, no text corpus) for 300 CPU steps, a few seconds. The run ends with
+# metrics.mqar_accuracy in the results JSON. With 8 pairs in 64 tokens 300 steps learn only
+# part of the task (accuracy about 0.15, chance 0.03); fewer pairs or more steps learn more.
+# Run from the repository root:
+#   uv run python -m attnlab.train --config configs/mqar_smoke.yaml
+experiment: mqar_smoke
+run: smoke
+seed: 0
+
+model:
+  vocab_size: 64
+  d_model: 64
+  n_layers: 2
+  n_heads: 4
+  max_seq_len: 64
+
+data:
+  source: mqar
+  seq_len: 64
+  batch_size: 32
+  mqar_kv_pairs: 8
+
+optim:
+  lr: 3e-3
+  warmup_steps: 10
+
+train:
+  max_steps: 300
+  eval_every: 100
+  eval_batches: 4
+  device: cpu
+  precision: fp32
