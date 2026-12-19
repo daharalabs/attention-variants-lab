@@ -108,7 +108,7 @@ def _topk_selection(mixer: CSA, x: torch.Tensor) -> torch.Tensor:
     chosen = torch.zeros(B, T, n, dtype=torch.bool)
     for b in range(B):
         for t in range(T):
-            visible = [i for i in range(n) if mixer.m * (i + 1) - 1 <= t]
+            visible = [i for i in range(n) if mixer.m * (i + 1) <= t]
             ranked = sorted(visible, key=lambda i: -float(scores[b, t, i]))
             for i in ranked[: mixer.top_k]:
                 chosen[b, t, i] = True
@@ -134,7 +134,7 @@ def _naive_csa(mixer: CSA, x: torch.Tensor, selected: torch.Tensor | None = None
         mass = torch.zeros(B, T, T // m, dtype=x.dtype)
         for b in range(B):
             for t in range(T):
-                visible = [i for i in range(len(ents[b])) if m * (i + 1) - 1 <= t]
+                visible = [i for i in range(len(ents[b])) if m * (i + 1) <= t]
                 if selected is not None:
                     visible = [i for i in visible if selected[b, t, i]]
                 recent = list(range(max(0, t - w + 1), t + 1))
@@ -203,10 +203,11 @@ def test_compressor_cached_chunks_equal_full():
 
 
 def test_entry_visibility_is_causal(make_mixer: MakeMixer):
-    """Entry i is read from token m(i + 1) - 1 on, and not a token earlier.
+    """Eq. 16: entry i is read from token m(i + 1) on, not a token earlier.
 
     With a one-token window the first token of block 1 (token 4) reaches the output of tokens
-    5 and 6 only through entry 1, which is not complete yet; token 7 completes it.
+    5, 6 and 7 only through entry 1, which is not readable yet (token 7 completes it, token 8
+    is the first to read it).
     """
     mixer = _csa(make_mixer("csa", window=1, top_k=3))
     x = _x(10)
@@ -216,8 +217,8 @@ def test_entry_visibility_is_causal(make_mixer: MakeMixer):
         y, _ = mixer(x, torch.arange(10))
         y2, _ = mixer(perturbed, torch.arange(10))
     torch.testing.assert_close(y2[:, :4], y[:, :4], atol=1e-12, rtol=0)
-    torch.testing.assert_close(y2[:, 5:7], y[:, 5:7], atol=1e-12, rtol=0)
-    assert (y2[:, 7] - y[:, 7]).abs().max() > 1e-4  # entry 1 became visible
+    torch.testing.assert_close(y2[:, 5:8], y[:, 5:8], atol=1e-12, rtol=0)
+    assert (y2[:, 8] - y[:, 8]).abs().max() > 1e-4  # entry 1 became visible
 
 
 def test_fixed_selection_equals_dense_masked(make_mixer: MakeMixer):
@@ -314,11 +315,11 @@ def test_csa_odd_length_matches_dense(make_mixer: MakeMixer, T: int, kwargs: dic
     torch.testing.assert_close(y, y_ref, atol=ATOL, rtol=0)
 
 
-@pytest.mark.parametrize("T", [1, 2, 3])
+@pytest.mark.parametrize("T", [1, 2, 3, 4])
 def test_csa_before_first_block_finite(make_mixer: MakeMixer, T: int):
-    """Review Focus 2: with t < m - 1 no entry is complete; only the window and the sink."""
+    """Review Focus 2: with t < m no entry is readable (eq. 16); only the window and the sink."""
     mixer = _csa(make_mixer("csa"))
-    assert mixer.m > T
+    assert mixer.m >= T
     x = _x(T)
     with torch.no_grad():
         y, _ = mixer(x, torch.arange(T))

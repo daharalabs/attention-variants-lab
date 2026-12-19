@@ -53,13 +53,12 @@ Which choices are the paper's and which this reference's:
   64 of 512).
   The window and the compressed entries share **one** softmax (plus the sink in the
   denominator); the paper describes the window as an extra branch whose entries are used
-  "along with" the compressed ones and does not say how the two are merged. An entry is read
-  from the token that completes it, ``t >= m * (i + 1) - 1``, one token earlier than the
-  paper's ``s < floor(t / m)`` for eq. 16; the query's own token is in the window either
-  way and no later token is touched, so causality is exact. A compressed entry's RoPE
-  position is the position of its last token, ``m * (i + 1) - 1`` (the paper does not
-  say). Ties in the index score go to the earlier entry, so a full pass and cached decoding
-  select alike. The indexer runs in float32 or better, not FP4. ``selection_override``
+  "along with" the compressed ones and does not say how the two are merged. Entry ``i`` is
+  readable by query ``t`` only for ``i < floor(t / m)`` (eq. 16), that is from ``t >= m * (i + 1)``,
+  the token after the block that forms it; the query's own block is covered by the window.
+  A compressed entry's RoPE position is the position of its last token, ``m * (i + 1) - 1``
+  (the paper does not say). Ties in the index score go to the earlier entry, so a full pass
+  and cached decoding select alike. The indexer runs in float32 or better, not FP4. ``selection_override``
   replaces the indexer's choice with a fixed pattern, for tests.
 * **The indexer loss is this reference's, not the paper's.** The paper describes no training
   signal for the indexer, and a top-``k`` choice passes no gradient to it, so left alone the
@@ -68,7 +67,7 @@ Which choices are the paper's and which this reference's:
   ``aux_loss = indexer_loss_weight * mean_t KL(p_t || softmax(I_t))`` with both restricted to
   the selected entries, ``p_t`` the main attention's mass on them summed over heads,
   L1-normalised and detached. The mean runs over every token and batch element; a token with
-  no selected entry (before the first complete block) contributes zero. The loss is computed
+  no selected entry (before the first readable entry) contributes zero. The loss is computed
   only in training mode with gradients enabled.
 * Not reproduced, by design: **FP8 / FP4 storage** (mixed-precision entries and the FP4
   indexer, p. 13), the **grouped output projection** (p. 11; a single ``W_o`` projects all
@@ -175,7 +174,7 @@ class CSA(Mixer):
         compress_ratio: ``m``, tokens per compressed entry (the paper's V4 value).
         indexer_heads: ``n^I_h``, indexer query heads.
         indexer_dim: ``c_I``, the indexer head and key width.
-        top_k: compressed entries each query reads (fewer if fewer are complete).
+        top_k: compressed entries each query reads (fewer if fewer are readable).
         window: ``n_win``, raw recent tokens each query reads (itself included).
         indexer_loss_weight: scale of the KL loss reported as ``aux_loss``.
 
@@ -186,7 +185,7 @@ class CSA(Mixer):
 
     Attributes:
         selection_override: bool tensor broadcastable to ``[B, Tq, n_entries]``; when set it
-            replaces the top-k choice (entries not yet complete stay excluded). For tests of
+            replaces the top-k choice (entries not yet readable stay excluded). For tests of
             the attention path, full-sequence calls only.
     """
 
@@ -351,9 +350,9 @@ class CSA(Mixer):
             cache.length = pend.length
         n_all = comp_all.shape[-2]
 
-        # Entry i is complete at token m * (i + 1) - 1 and readable from then on.
-        entry_pos = (torch.arange(n_all, device=x.device) + 1) * m - 1
-        visible = entry_pos[None, :] <= positions[:, None]  # [Tq, n]
+        # Eq. 16: entry i is readable by query t when i < floor(t / m), i.e. m * (i + 1) <= t.
+        entry_end = (torch.arange(n_all, device=x.device) + 1) * m
+        visible = entry_end[None, :] <= positions[:, None]  # [Tq, n]
         scores = self._score(cq, x, ik)  # [B, Tq, n]
         chosen = self._select(scores, visible[None].expand(B, -1, -1))
 
