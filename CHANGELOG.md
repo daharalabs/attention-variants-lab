@@ -24,6 +24,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `data_meta_sha256`, and `metrics.num_embedding_params` and `metrics.num_non_embedding_params`
   (`num_params` stays the total); `DecoderLM` gains `num_embedding_params()` and
   `num_non_embedding_params()`. No result file existed under version 1 (#40).
+### Changed
+
+- Weight decay now follows an explicit rule: it applies to the weights of linear and convolution
+  projections only. The token embedding (also the tied output head), position tables, gate and
+  decay parameters, sink logits, biases and norm gains are not decayed. The new config switch
+  `optim.decay_token_embedding` (default `false`) decays the token embedding when set, so every
+  results file states the choice (#42).
 
 ## [0.2.0] - 2026-12-19
 
