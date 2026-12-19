@@ -112,16 +112,21 @@ def test_lambda_at_initialisation_is_close_to_lambda_init():
 
 
 @pytest.mark.parametrize("positional", ["nope", "rope"])
-@pytest.mark.parametrize("n_kv_heads", [2, 1])
-def test_matches_eq_1_to_3(positional: str, n_kv_heads: int):
+@pytest.mark.parametrize(
+    ("n_heads", "n_kv_heads"),
+    [(4, 2), (4, 1), (8, 2)],  # (8, 2): h = 4 heads, h_kv = 2 groups of size 2
+)
+def test_matches_eq_1_to_3(positional: str, n_heads: int, n_kv_heads: int):
     """The module equals Eq. 1 to 3 in float64, with and without grouped key/value heads."""
-    cfg = dataclasses.replace(CFG, n_kv_heads=n_kv_heads)
+    cfg = dataclasses.replace(
+        CFG, n_heads=n_heads, n_kv_heads=n_kv_heads, d_model=n_heads * CFG.head_dim
+    )
     m = _diff(_build("diff", cfg, layer_idx=1, positional=positional)).double()
     with torch.no_grad():
         for p in (m.lambda_q1, m.lambda_k1, m.lambda_q2, m.lambda_k2):
             p.normal_(0.0, 0.5)  # lambda far from lambda_init, so the formula is really tested
         m.head_norm.weight.normal_(1.0, 0.3)
-        x = torch.randn(2, 13, 32, dtype=torch.float64)
+        x = torch.randn(2, 13, cfg.d_model, dtype=torch.float64)
         positions = torch.arange(13)
         y, _ = m(x, positions)
         expected = _naive(m, x, positions)
@@ -202,6 +207,16 @@ def test_param_count_matches_mha_up_to_lambda_and_norms():
     # The four projections match one by one, not only in total.
     for name in ("W_q", "W_k", "W_v", "W_o"):
         assert getattr(diff, name).weight.shape == getattr(mha, name).weight.shape
+
+
+def test_attend_refuses_a_bias_or_sink_it_would_ignore():
+    m = _diff(_build("diff", CFG))
+    q, k = torch.randn(1, 4, 3, 8), torch.randn(1, 4, 3, 8)
+    mask = torch.ones(3, 3, dtype=torch.bool)
+    with pytest.raises(ValueError, match="bias or sink"):
+        m._attend(q, k, k, mask, torch.zeros(1, 4, 3, 3), None)
+    with pytest.raises(ValueError, match="bias or sink"):
+        m._attend(q, k, k, mask, None, torch.zeros(4))
 
 
 def test_odd_n_heads_raises():

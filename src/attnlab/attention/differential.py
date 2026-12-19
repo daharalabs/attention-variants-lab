@@ -8,7 +8,8 @@ subtraction, the way a differential amplifier removes the signal both inputs sha
 
 The cost it introduced: two softmax maps per head instead of one (twice the score memory
 traffic unless fused), an extra per-head norm, and a delicate scalar ``lambda``. The decode
-cache is no smaller than multi-head attention's. The evidence comes mostly from the authors'
+cache equals multi-head attention's at ``n_kv_heads = H / 2`` (see below) and saves nothing
+beyond what grouping key/value heads already gives. The evidence comes mostly from the authors'
 own large runs.
 
 Mechanism (per head, ``X`` the layer input, ``d`` the head width of the Transformer it
@@ -23,10 +24,15 @@ replaces)::
 
 ``lambda`` is one scalar shared by every head of the layer; the four learnable vectors only
 re-parameterise it so that it starts near ``lambda_init`` and learns at the speed of the other
-weights. The RMSNorm is applied to each head on its own (the paper draws it as a GroupNorm
-with one group per head); here one learnable gain over the ``2d`` channels is shared by the
-heads. Whatever scale the norm removes, the fixed ``(1 - lambda_init)`` multiplier restores
-the size a plain Transformer head would have, which keeps its gradients comparable.
+weights. The ``N(0, 0.1)`` draw of their initial values is this reference's choice, following
+the authors' released code (microsoft/unilm, ``Diff-Transformer``).
+
+The RMSNorm is applied to each head on its own (the paper draws it as a GroupNorm
+with one group per head and does not say whether the gains differ between heads); here one
+learnable gain over the ``2d`` channels is shared by the heads, which is this reference's
+choice (the authors' released code does the same). Whatever scale the norm removes, the
+fixed ``(1 - lambda_init)`` multiplier restores the size a plain Transformer head would
+have, which keeps its gradients comparable.
 
 Heads and parameters: with ``H = n_heads`` the head count of an equal-sized multi-head layer
 (``H`` even), a differential layer has ``h = H / 2`` heads, each with two width-``d`` queries
@@ -66,7 +72,9 @@ from attnlab.attention.mha import MHA
 from attnlab.attention.registry import register_mixer
 from attnlab.positional.base import PositionalScheme
 
-LAMBDA_VECTOR_STD = 0.1  # initial spread of the four lambda vectors: lambda starts near lambda_init
+# Initial std of the four lambda vectors (this reference's choice, as in the authors' code);
+# lambda starts near lambda_init.
+LAMBDA_VECTOR_STD = 0.1
 
 
 @register_mixer("diff")
@@ -108,6 +116,8 @@ class DifferentialAttention(MHA):
         # MHA's view: every differential key/value head is a pair of width-d key/value heads.
         mha_view = dataclasses.replace(cfg, n_kv_heads=2 * cfg.n_kv_heads)
         super().__init__(cfg=mha_view, pos=pos, layer_idx=layer_idx, qk_norm=qk_norm, impl=impl)
+        # Note: self.n_kv_heads (set by MHA) is 2 * cfg.n_kv_heads, the count of width-d
+        # key/value heads in the cache; self.n_diff_kv_heads is the count the config gave.
         self.n_diff_heads = n_diff_heads
         self.n_diff_kv_heads = cfg.n_kv_heads
         self.cfg = cfg  # report the shapes the model passed; MHA only reads n_heads and head_dim
@@ -135,6 +145,10 @@ class DifferentialAttention(MHA):
         sink: Tensor | None,
     ) -> Tensor:
         """Run the two maps, subtract, normalise each head and scale: ``[B, h, Tq, 2d]``."""
+        if bias is not None or sink is not None:
+            raise ValueError(
+                "differential attention has no score bias or sink logit; _attend would ignore it"
+            )
         h, h_kv = self.n_diff_heads, self.n_diff_kv_heads
         value = torch.cat([values[:, :h_kv], values[:, h_kv:]], dim=-1)  # [B, h_kv, Tk, 2d]
         # A1 V and A2 V separately; (A1 - lambda A2) V = A1 V - lambda A2 V by linearity.
