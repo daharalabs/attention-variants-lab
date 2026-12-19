@@ -36,9 +36,9 @@
   authors_short: "DeepSeek-AI"
   arxiv_v1_date: 2024-05-07
   launch_date: 2024-05-06
-  date_source: "GitHub deepseek-ai/DeepSeek-V2 commit 2024-05-06T13:24Z adding deepseek-v2-tech-report.pdf; arXiv API <published> 2024-05-07"
+  date_source: "Wayback Machine captures of the public repo github.com/deepseek-ai/DeepSeek-V2 at 2024-05-06T17:03:59Z and of huggingface.co/deepseek-ai/DeepSeek-V2 at 2024-05-06T17:06:05Z, both the earliest captures of those pages, the repo listing deepseek-v2-tech-report.pdf and the README describing MLA (https://web.archive.org/web/20240506170359id_/https://github.com/deepseek-ai/DeepSeek-V2); GitHub API commit da42dcd4 adding the PDF (committer date 2024-05-06T13:24:35Z); arXiv API <published> 2024-05-07"
   date_verified: true
-  date_note: "The GitHub commit is titled 'chore: rebase commits', so its timestamp may be a rebase time rather than the first public moment; the HF repo was created 2024-04-22 (visibility then unknown). Use arXiv 2024-05-07 if a strictly arXiv-sourced date is wanted."
+  date_note: "Verified to the day: the repo and the HF page were public with the tech report on 2024-05-06 (Wayback captures above, fetched 2026-12-19T05:58Z), one day before arXiv v1. The commit that added the PDF is titled 'chore: rebase commits' (author date 2024-04-22, committer date 2024-05-06T13:24:35Z), so its timestamp is used only as corroboration, not as the release hour. The repo was created 2024-04-22 and its visibility before 2024-05-06 is unknown; no capture or other public trace earlier than 2024-05-06 was found."
   first_appearance_note: "MLA is introduced in this paper (Sec. 2.1)."
   venue: null
   primary_url: https://arxiv.org/abs/2405.04434

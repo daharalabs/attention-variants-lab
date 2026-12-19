@@ -28,12 +28,14 @@ Every mechanism in this lab, in the order it first appeared. The table is genera
 `<published>` date for papers (re-checked against the arXiv API by
 `scripts/verify_kb_dates.py`, weekly in CI), otherwise the original post, report or release page
 named in `date_source`. Where a mechanism was public before its well-known paper (a blog, a
-GitHub release, an announcement), the earlier date wins and the entry says why. Entries marked
-**unverified** have a date that is an upper bound or comes from a single secondary mirror.
+GitHub release, an announcement), the earlier date wins and the entry says why. A precursor
+counts only if it describes the same mechanism (for example, linear scaling of RoPE positions);
+related ideas that merely motivate a paper do not override its date. Entries marked **unverified**
+have a date that is an upper bound or comes from a single secondary mirror.
 
-**Errata.** Misdatings and misattributions found while building this, including several from the
-course lecture: [2014–2020](registry/era1_ERRATA.md) · [2021–2023](registry/era2_ERRATA.md) ·
-[2024–2026](registry/era3_ERRATA.md).
+**Errata.** Misdatings and misattributions found while building this, including several claims in
+the ERA V5 Session 8 course lecture (not public): [2014–2020](registry/era1_ERRATA.md) ·
+[2021–2023](registry/era2_ERRATA.md) · [2024–2026](registry/era3_ERRATA.md).
 
 PDFs and extracted text are kept out of git (licences); every entry links to its primary source.
 """  # noqa: RUF001 (en dashes in year ranges are intended)

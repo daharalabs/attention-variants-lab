@@ -1,7 +1,7 @@
 # YaRN: Yet another RoPE extensioN
 
 ## Citation
-Peng, Quesnelle, Fan, Shippole. "YaRN: Efficient Context Window Extension of Large Language Models." arXiv:2309.00071, v1 31 Aug 2023 (arXiv API `<published>`; the author field is "Bowen Peng" = bloc97). The PDF read is v3 (6 Feb 2026). The code repo jquesnelle/scaled-rope has a commit "publish YaRN" on 2023-08-31 (GitHub API), the same day as arXiv v1. The paper formalises earlier unpublished work: NTK-aware (Reddit, 2023-06-29), Dynamic NTK (Reddit, ~July 2023), NTK-by-parts (GitHub PR, 2023-07-07). No venue on the arXiv record or PDF.
+Peng, Quesnelle, Fan, Shippole. "YaRN: Efficient Context Window Extension of Large Language Models." arXiv:2309.00071, v1 31 Aug 2023 (arXiv API `<published>`; the author field is "Bowen Peng" = bloc97). The PDF read is v3 (6 Feb 2026). The code repo jquesnelle/scaled-rope has a commit "publish YaRN" on 2023-08-31 (GitHub API), the same day as arXiv v1. The paper formalises earlier unpublished work: NTK-aware (Reddit, 2023-06-29), Dynamic NTK (Reddit, 2023-06-30), NTK-by-parts (GitHub PR, 2023-07-07). No venue on the arXiv record or PDF.
 
 ## The problem at that moment
 PI worked but needed fine-tuning and stalled around scale s of about 8 because stretching all dimensions equally "removes the high frequency components" (p. 4). NTK-aware scaling worked without fine-tuning but extrapolates some dimensions and has no principled choice of base (p. 4). Compute for long context was heavy (Table 4, p. 9).
@@ -37,4 +37,4 @@ Default recipe for extending a RoPE model with a short fine-tune; Dynamic-YaRN w
 - Table 2 (p. 9), LLaMA 7B s=16, 400 steps: ARC-c/HellaSwag/MMLU/TruthfulQA: PI 44.8/70.2/25.9/34.1; NTK-aware 47.4/73.9/27.7/32.6; NTK-by-parts 48.5/76.6/32.7/33.4; YaRN 48.1/77.2/30.0/35.1; base 51.0/77.8/35.7/34.3.
 
 ## Connections
-Builds on PI and the NTK posts; its precursors are the NTK posts (Reddit, June-July 2023). Alternative philosophy: ALiBi-style train-short-test-long.
+Builds on PI and the NTK posts; its precursors are the NTK posts (Reddit, 2023-06-29 and 2023-06-30). Alternative philosophy: ALiBi-style train-short-test-long.

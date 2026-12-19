@@ -7,12 +7,14 @@ Every mechanism in this lab, in the order it first appeared. The table is genera
 `<published>` date for papers (re-checked against the arXiv API by
 `scripts/verify_kb_dates.py`, weekly in CI), otherwise the original post, report or release page
 named in `date_source`. Where a mechanism was public before its well-known paper (a blog, a
-GitHub release, an announcement), the earlier date wins and the entry says why. Entries marked
-**unverified** have a date that is an upper bound or comes from a single secondary mirror.
+GitHub release, an announcement), the earlier date wins and the entry says why. A precursor
+counts only if it describes the same mechanism (for example, linear scaling of RoPE positions);
+related ideas that merely motivate a paper do not override its date. Entries marked **unverified**
+have a date that is an upper bound or comes from a single secondary mirror.
 
-**Errata.** Misdatings and misattributions found while building this, including several from the
-course lecture: [2014–2020](registry/era1_ERRATA.md) · [2021–2023](registry/era2_ERRATA.md) ·
-[2024–2026](registry/era3_ERRATA.md).
+**Errata.** Misdatings and misattributions found while building this, including several claims in
+the ERA V5 Session 8 course lecture (not public): [2014–2020](registry/era1_ERRATA.md) ·
+[2021–2023](registry/era2_ERRATA.md) · [2024–2026](registry/era3_ERRATA.md).
 
 PDFs and extracted text are kept out of git (licences); every entry links to its primary source.
 
@@ -45,7 +47,7 @@ PDFs and extracted text are kept out of git (licences); every entry links to its
 | 2020-07-28 | [BigBird: random + window + global attention](notes/bigbird.md) | sparse | Zaheer | [arXiv 2007.14062](https://arxiv.org/abs/2007.14062) |  |
 | 2020-09-30 | [Performer: FAVOR+ positive orthogonal random features](notes/performer.md) | kernel | Choromanski | [arXiv 2009.14794](https://arxiv.org/abs/2009.14794) |  |
 | 2021-02-22 | [Delta rule for linear attention (Delta Network / DeltaNet precursor)](notes/delta-rule-fwp.md) | linear | Schlag | [arXiv 2102.11174](https://arxiv.org/abs/2102.11174) | ✓ |
-| 2021-03-23 ⚠︎ unverified | [Rotary Position Embedding (RoPE, RoFormer)](notes/rope.md) | positional | Su | [arXiv 2104.09864](https://arxiv.org/abs/2104.09864) | ✓ |
+| 2021-03-23 | [Rotary Position Embedding (RoPE, RoFormer)](notes/rope.md) | positional | Su | [arXiv 2104.09864](https://arxiv.org/abs/2104.09864) | ✓ |
 | 2021-08-27 | [Attention with Linear Biases (ALiBi)](notes/alibi.md) | positional | Press | [arXiv 2108.12409](https://arxiv.org/abs/2108.12409) | ✓ |
 | 2021-10-31 | [S4 (Structured State Spaces)](notes/s4.md) | recurrent-state | Gu | [arXiv 2111.00396](https://arxiv.org/abs/2111.00396) |  |
 | 2022-04-05 | [PaLM (multi-query attention and RoPE at 540B)](notes/palm-mqa-rope.md) | foundation | Chowdhery | [arXiv 2204.02311](https://arxiv.org/abs/2204.02311) |  |
@@ -58,10 +60,10 @@ PDFs and extracted text are kept out of git (licences); every entry links to its
 | 2023-05-22 | [RWKV (Receptance Weighted Key Value)](notes/rwkv.md) | recurrent-state | Peng | [arXiv 2305.13048](https://arxiv.org/abs/2305.13048) |  |
 | 2023-05-25 | [Landmark Attention](notes/landmark-attention.md) | sparse | Mohtashami | [arXiv 2305.16300](https://arxiv.org/abs/2305.16300) |  |
 | 2023-05-31 | [NoPE: no positional encoding for length generalisation](notes/nope-length-generalization.md) | positional | Kazemnejad | [arXiv 2305.19466](https://arxiv.org/abs/2305.19466) |  |
+| 2023-06-21 | [Position Interpolation (linear RoPE scaling)](notes/position-interpolation.md) | positional | Chen | [arXiv 2306.15595](https://arxiv.org/abs/2306.15595) |  |
 | 2023-06-24 | [H2O (Heavy-Hitter Oracle KV eviction)](notes/h2o.md) | kv-cache | Zhang | [arXiv 2306.14048](https://arxiv.org/abs/2306.14048) |  |
-| 2023-06-27 | [Position Interpolation (linear RoPE scaling)](notes/position-interpolation.md) | positional | Chen | [arXiv 2306.15595](https://arxiv.org/abs/2306.15595) |  |
 | 2023-06-29 | [NTK-aware scaled RoPE (base change)](notes/ntk-aware-rope.md) | positional | bloc97 | [source](https://www.reddit.com/r/LocalLLaMA/comments/14lz7j5/ntkaware_scaled_rope_allows_llama_models_to_have/) | ✓ |
-| 2023-07-04 ⚠︎ unverified | [Dynamic NTK scaling (dynamically scaled RoPE)](notes/dynamic-ntk-rope.md) | positional | emozilla | [source](https://www.reddit.com/r/LocalLLaMA/comments/14mrgpr/dynamically_scaled_rope_further_increases/) |  |
+| 2023-06-30 | [Dynamic NTK scaling (dynamically scaled RoPE)](notes/dynamic-ntk-rope.md) | positional | emozilla | [source](https://www.reddit.com/r/LocalLLaMA/comments/14mrgpr/dynamically_scaled_rope_further_increases/) |  |
 | 2023-07-17 | [FlashAttention-2](notes/flashattention-2.md) | kernel | Dao | [arXiv 2307.08691](https://arxiv.org/abs/2307.08691) |  |
 | 2023-07-17 | [Retentive Network (retention)](notes/retnet.md) | recurrent-state | Sun | [arXiv 2307.08621](https://arxiv.org/abs/2307.08621) |  |
 | 2023-07-18 | [Llama 2 (GQA at 34B/70B, 4k context)](notes/llama2-gqa.md) | foundation | Touvron | [arXiv 2307.09288](https://arxiv.org/abs/2307.09288) |  |
