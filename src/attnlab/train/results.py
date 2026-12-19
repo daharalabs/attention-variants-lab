@@ -109,8 +109,10 @@ def validate_run_result(obj: dict[str, Any]) -> None:
     ``train_tokens_per_s`` (numbers),
     ``tokens_seen``, ``num_params`` (the total), ``num_embedding_params`` and
     ``num_non_embedding_params`` (ints) and a non-empty ``history`` of
-    ``{step, train_loss, train_loss_avg, val_loss | None, lr}`` entries
-    (``train_loss_avg`` is the mean training loss over the updates since the previous entry).
+    ``{step, train_loss, train_loss_avg, val_loss | None, lr, train_seconds | None}`` entries
+    (``train_loss_avg`` is the mean training loss over the updates since the previous entry;
+    ``train_seconds`` is the cumulative training time when the entry was written, ``None`` at
+    step 0). ``metrics.device_name`` is the CUDA device's name, or ``None`` off CUDA.
     ``resumes`` is a list of ``{step, checkpoint, git_commit, git_dirty, data_meta_sha256}``
     (int, str, str, bool, str or ``None``): one entry per time the run was restarted from a
     checkpoint, with the code and data of the session that restarted it (the top-level
@@ -164,6 +166,13 @@ def validate_run_result(obj: dict[str, Any]) -> None:
         _check(metrics, key, _is_int, "an integer", "metrics.")
     _check(
         metrics,
+        "device_name",
+        lambda v: v is None or isinstance(v, str),
+        "a string or null",
+        "metrics.",
+    )
+    _check(
+        metrics,
         "softmax_impls",
         lambda v: isinstance(v, list) and all(isinstance(i, str) for i in v),
         "a list of strings",
@@ -195,6 +204,9 @@ def validate_run_result(obj: dict[str, Any]) -> None:
         _check(entry, "train_loss_avg", _is_float, "a number", where)
         _check(entry, "val_loss", lambda v: v is None or _is_float(v), "a number or null", where)
         _check(entry, "lr", _is_float, "a number", where)
+        _check(
+            entry, "train_seconds", lambda v: v is None or _is_float(v), "a number or null", where
+        )
 
 
 def write_run_result(

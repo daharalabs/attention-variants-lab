@@ -29,7 +29,9 @@ What the results JSON records (see :mod:`attnlab.train.results`):
   validation loss after the update. ``train_loss_avg`` is the mean of ``train_loss`` over all
   updates since the previous entry (the entry at step 0 does not start a window, so the first
   window is updates 0 to ``eval_every - 1``; at step 0 it equals ``train_loss``): a steadier
-  curve than the single update's loss, which is what ``train_loss`` reports.
+  curve than the single update's loss, which is what ``train_loss`` reports. ``train_seconds``
+  is the training time so far (wall clock, excluding validation and checkpointing) when the
+  entry was written, ``None`` at step 0; a calibration run takes throughput from two entries.
 * Before each update the loop calls ``set_dense_warmup(update < train.indexer_warmup_steps)`` on
   every module that defines it (DeepSeek sparse attention's indexer warm-up), and warns once at
   the start if ``indexer_warmup_steps > 0`` but no module defines it; validation runs in
@@ -227,7 +229,12 @@ def _resume_checkpoint(cfg: RunConfig, ckpt_dir: Path) -> Path | None:
     return path
 
 
-def train(cfg: RunConfig, *, on_checkpoint: Callable[[Path], None] | None = None) -> Path:
+def train(
+    cfg: RunConfig,
+    *,
+    on_checkpoint: Callable[[Path], None] | None = None,
+    git: dict[str, Any] | None = None,
+) -> Path:
     """Run ``cfg`` to completion and return the path of the results JSON it wrote.
 
     Checkpoints go to ``<checkpoint_dir>/<experiment>/<run>/step_<n>.pt`` every
@@ -250,7 +257,10 @@ def train(cfg: RunConfig, *, on_checkpoint: Callable[[Path], None] | None = None
     ``cfg.transforms`` (for example DroPE) are applied to the model after ``init_from`` is
     loaded; the checkpoints and results JSON then record the transformed model config.
 
-    The git commit and dirty flag are read once, before training starts.
+    The git commit and dirty flag are read once, before training starts. ``git`` supplies them
+    instead (the shape :func:`~attnlab.train.results.git_info` returns): a remote container has
+    no ``.git``, so its launcher reads them locally and passes them in, which also pins one
+    commit across the retries of a run.
 
     Raises:
         FileExistsError: the results JSON of this ``experiment``/``run`` already exists; it is
@@ -274,7 +284,7 @@ def train(cfg: RunConfig, *, on_checkpoint: Callable[[Path], None] | None = None
     ckpt_dir = Path(cfg.checkpoint_dir) / cfg.experiment / cfg.run
     resume_path = _resume_checkpoint(cfg, ckpt_dir)
     started_at = _now()
-    git = git_info()
+    git = git_info() if git is None else git
     set_seed(cfg.seed)
     _check_compatible(cfg)
     device = resolve_device(cfg.train.device)
@@ -427,6 +437,7 @@ def train(cfg: RunConfig, *, on_checkpoint: Callable[[Path], None] | None = None
                     "train_loss_avg": update_loss,
                     "val_loss": None,
                     "lr": lr,
+                    "train_seconds": None,
                 }
             )
         if completed % t.eval_every == 0 or is_last:
@@ -450,6 +461,7 @@ def train(cfg: RunConfig, *, on_checkpoint: Callable[[Path], None] | None = None
                     "train_loss_avg": final_train_loss_avg,
                     "val_loss": final_val_loss,
                     "lr": lr,
+                    "train_seconds": train_seconds,
                 }
             )
             log.info(
@@ -503,6 +515,7 @@ def train(cfg: RunConfig, *, on_checkpoint: Callable[[Path], None] | None = None
         "num_embedding_params": model.num_embedding_params(),
         "num_non_embedding_params": model.num_non_embedding_params(),
         "softmax_impls": model.softmax_impls(),
+        "device_name": torch.cuda.get_device_name(device) if device.type == "cuda" else None,
         "peak_memory_bytes": (
             int(torch.cuda.max_memory_allocated(device)) if device.type == "cuda" else None
         ),
