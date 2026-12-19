@@ -23,6 +23,7 @@ What the results JSON records (see :mod:`attnlab.train.results`):
 
 from __future__ import annotations
 
+import copy
 import logging
 import math
 import time
@@ -38,6 +39,7 @@ from attnlab.data.loader import TokenShardLoader
 from attnlab.data.shards import read_meta, verify_shards
 from attnlab.eval.metrics import validation_loss
 from attnlab.models.decoder import DecoderLM
+from attnlab.positional.extend import apply_transforms
 from attnlab.train.checkpoint import load_checkpoint, save_checkpoint
 from attnlab.train.config import RunConfig
 from attnlab.train.device import resolve_device, resolve_precision
@@ -107,6 +109,9 @@ def train(cfg: RunConfig) -> Path:
     ``checkpoint_every`` updates (never when it is 0) and to ``final.pt`` at the end; the
     results JSON records the final path under ``checkpoint``.
 
+    ``cfg.transforms`` (for example DroPE) are applied to the model after ``init_from`` is
+    loaded; the checkpoints and results JSON then record the transformed model config.
+
     The git commit and dirty flag are read once, before training starts.
 
     Raises:
@@ -130,9 +135,14 @@ def train(cfg: RunConfig) -> Path:
     device = resolve_device(cfg.train.device)
     autocast_dtype = resolve_precision(cfg.train.precision, device)
 
+    if cfg.transforms:
+        # A transform edits the model config, which is the run config's own ``model``: work on a
+        # copy so the caller's config keeps describing the model it asked for.
+        cfg = copy.deepcopy(cfg)
     model = DecoderLM(cfg.model).to(device)
     if cfg.init_from is not None:
         load_checkpoint(Path(cfg.init_from), model=model)
+    apply_transforms(model, cfg.transforms)  # after loading: the checkpoint has the old layout
     optimizer = build_optimizer(model, cfg.optim)
 
     data_dir = Path(cfg.data.data_dir)

@@ -9,10 +9,15 @@ numbers, so the swap extends that key too; the frequencies are then computed ove
 The model's config is updated as well, so a checkpoint saved after extending rebuilds the
 extended model: ``cfg.positional`` and ``cfg.positional_kwargs`` name the new scheme and its
 arguments, and ``cfg.max_seq_len`` is raised to the new reach.
+
+:func:`apply_transforms` runs a list of such transforms, written as plain dicts so a run config
+can carry them: ``{"name": "extend_context", "method": ..., "scale": ..., "original_len": ...}``
+and ``{"name": "drope", "qk_norm": ...}`` (see ``drope.py``).
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Literal
 
 from attnlab.positional.registry import build_positional
@@ -79,4 +84,53 @@ def extend_context(
     cfg.positional = new_name
     cfg.positional_kwargs = scheme_kwargs
     cfg.max_seq_len = max_seq_len
+    return model
+
+
+def apply_transforms(model: DecoderLM, specs: Sequence[Mapping[str, Any]]) -> DecoderLM:
+    """Apply each transform in ``specs``, in order, to ``model`` and return it.
+
+    A spec is a dict with a ``"name"``:
+
+    * ``{"name": "drope", "qk_norm": bool}``: :func:`~attnlab.positional.drope.drop_positional`
+      (``qk_norm`` defaults to ``False``).
+    * ``{"name": "extend_context", "method": ..., "scale": ..., "original_len": ...}``:
+      :func:`extend_context`; any further keys go to it as scheme arguments.
+
+    The specs are not modified. Raises ``ValueError`` for a missing or unknown name, a missing
+    required key or an unexpected key.
+    """
+    from attnlab.positional.drope import drop_positional  # imported here: see TYPE_CHECKING
+
+    for index, raw in enumerate(specs):
+        spec = dict(raw)
+        name = spec.pop("name", None)
+        if not isinstance(name, str):
+            raise ValueError(f"transform {index} needs a string 'name' key, got {raw!r}")
+        if name == "drope":
+            qk_norm = spec.pop("qk_norm", False)
+            if not isinstance(qk_norm, bool):
+                raise ValueError(
+                    f"transform 'drope': qk_norm must be true or false, got {qk_norm!r}"
+                )
+            if spec:
+                raise ValueError(
+                    f"transform 'drope' got unexpected keys {sorted(spec)}; it takes only qk_norm"
+                )
+            drop_positional(model, qk_norm=qk_norm)
+        elif name == "extend_context":
+            missing = [key for key in ("method", "scale", "original_len") if key not in spec]
+            if missing:
+                raise ValueError(
+                    f"transform 'extend_context' needs {missing[0]!r} (missing {missing})"
+                )
+            extend_context(
+                model,
+                spec.pop("method"),
+                scale=spec.pop("scale"),
+                original_len=spec.pop("original_len"),
+                **spec,
+            )
+        else:
+            raise ValueError(f"unknown transform {name!r}; choose from ['drope', 'extend_context']")
     return model
