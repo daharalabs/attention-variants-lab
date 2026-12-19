@@ -55,11 +55,18 @@ class OptimConfig:
     """AdamW with a linear warmup into a cosine decay (see :func:`attnlab.train.optim.lr_at`).
 
     ``grad_clip`` is the global gradient-norm limit; ``0`` turns clipping off.
+
+    ``weight_decay`` applies to the weights of linear and convolution projections only (the
+    rule is :func:`attnlab.train.optim.decay_parameter_names`). ``decay_token_embedding``
+    decides the one contested case, the token embedding, which is also the tied output head:
+    ``False`` (the default) leaves it undecayed, ``True`` decays it like a projection. It is a
+    config field so every results file states which choice the run made.
     """
 
     lr: float = 1e-3
     betas: tuple[float, float] = (0.9, 0.95)
     weight_decay: float = 0.1
+    decay_token_embedding: bool = False
     warmup_steps: int = 100
     min_lr_ratio: float = 0.1
     grad_clip: float = 1.0
