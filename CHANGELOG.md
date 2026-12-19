@@ -95,5 +95,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the model config, so a saved checkpoint rebuilds the model). `RunConfig.transforms` (for
   example `[{name: drope, qk_norm: true}]`, or `extend_context`) applies such transforms after
   `init_from` is loaded, which is the recalibration hook for a RoPE checkpoint.
+- Gated attention (`gated_attention`): softmax attention with the head-specific elementwise
+  sigmoid gate on the attention output before the output projection (gate position G1 of Qiu
+  et al.); `MHA` gains an `output_gate` option, off by default and numerically identical when
+  off, that the mixer switches on.
 
 [Unreleased]: https://github.com/sourav-dhar/attention-variants-lab/commits/main

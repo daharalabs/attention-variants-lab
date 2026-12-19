@@ -1,0 +1,77 @@
+"""Gated attention: a sigmoid gate on the softmax-attention output (gate position G1).
+
+The problem it answered: nobody had isolated what a gate does inside plain softmax attention,
+although gates are everywhere in recurrent and linear-attention models. Softmax attention has
+two weaknesses a gate can address. The value and output projections are two linear maps in a
+row with only the (low-rank, per-head) softmax mixing between them, so a head's output is a
+linear function of the values. And every softmax row must sum to one, so a head with nothing
+useful to read still has to put its mass somewhere, which shows up as an attention sink on the
+first token (46.7% of attention mass in the authors' baseline).
+
+The cost it introduced: one extra ``d_model x (H * d)`` projection per layer (as many
+parameters as ``W_q`` for ``H_kv = H``) and one elementwise multiply; the decode cache is
+unchanged. The evidence comes from the authors' own ablation grid on pre-norm decoder-only
+models.
+
+Mechanism, the paper's G1 position: after attention (SDPA) and before the output projection,
+multiply the per-head attention output ``Y`` elementwise by a sigmoid gate computed from the
+layer input ``X`` (the hidden state after pre-normalisation, which is what a mixer receives)::
+
+    Y' = Y * sigmoid(X W_theta)        W_theta: d_model -> H * d, no bias
+
+The gate is head-specific (every head has its own ``d`` columns of ``W_theta``), elementwise
+(one value per head and channel), multiplicative and query-dependent (it is a function of the
+token's own hidden state). With ``W_theta = 0`` every gate is 0.5, so the output is exactly
+half of the ungated layer's.
+
+Implementation: the gate is the ``output_gate`` option of :class:`~attnlab.attention.mha.MHA`
+(parameter ``W_gate``); this class registers the mixer with the option on and inherits
+everything else, so the attention, positional scheme, cache and ``sink_logit`` / ``qk_norm`` /
+``impl`` options are those of MHA. Like ``gqa`` it uses ``cfg.n_kv_heads`` key/value heads
+(equal to ``n_heads`` gives plain multi-head keys and values). The gate multiplies the whole
+head output, including a positional scheme's value term.
+
+Knowledge-base note: ``knowledge_base/notes/gated-attention.md``.
+Primary source: Qiu et al., "Gated Attention for Large Language Models: Non-linearity,
+Sparsity, and Attention-Sink-Free", arXiv:2505.06708.
+"""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from attnlab.attention.base import MixerConfig
+from attnlab.attention.mha import MHA
+from attnlab.attention.registry import register_mixer
+from attnlab.positional.base import PositionalScheme
+
+
+@register_mixer("gated_attention")
+class GatedAttention(MHA):
+    """Softmax attention with the head-specific elementwise sigmoid output gate (G1).
+
+    Args:
+        sink_logit, qk_norm, impl: as in :class:`~attnlab.attention.mha.MHA`.
+
+    The decode cache is the ordinary KV cache; the gate adds no cached state.
+    """
+
+    def __init__(
+        self,
+        cfg: MixerConfig,
+        pos: PositionalScheme,
+        layer_idx: int,
+        *,
+        sink_logit: bool = False,
+        qk_norm: bool = False,
+        impl: Literal["reference", "sdpa"] = "reference",
+    ) -> None:
+        super().__init__(
+            cfg,
+            pos,
+            layer_idx,
+            sink_logit=sink_logit,
+            qk_norm=qk_norm,
+            impl=impl,
+            output_gate=True,
+        )
