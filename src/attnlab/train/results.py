@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -110,6 +111,8 @@ def validate_run_result(obj: dict[str, Any]) -> None:
     ``num_non_embedding_params`` (ints) and a non-empty ``history`` of
     ``{step, train_loss, train_loss_avg, val_loss | None, lr}`` entries
     (``train_loss_avg`` is the mean training loss over the updates since the previous entry).
+    ``resumes`` is a list of ``{step, checkpoint}`` (int, str): one entry per time the run was
+    restarted from a checkpoint, ``[]`` for a run that was never interrupted.
     Optional: ``metrics.peak_memory_bytes`` (int or ``None``) and ``checkpoint`` (str).
     """
     if not isinstance(obj, dict):
@@ -125,6 +128,12 @@ def validate_run_result(obj: dict[str, Any]) -> None:
         _check(obj, key, _is_iso8601, "an ISO 8601 timestamp")
     if "checkpoint" in obj:
         _check(obj, "checkpoint", lambda v: isinstance(v, str), "a string")
+    resumes = _check(obj, "resumes", lambda v: isinstance(v, list), "a list")
+    for i, resume in enumerate(resumes):
+        if not isinstance(resume, dict):
+            raise ValueError(f"run result field 'resumes[{i}]' must be an object")
+        _check(resume, "step", _is_int, "an integer", f"resumes[{i}].")
+        _check(resume, "checkpoint", lambda v: isinstance(v, str), "a string", f"resumes[{i}].")
     metrics = _check(obj, "metrics", lambda v: isinstance(v, dict), "an object")
 
     for key in (
@@ -172,6 +181,7 @@ def write_run_result(
     data_meta_sha256: str | None,
     checkpoint: str | None = None,
     git: dict[str, Any] | None = None,
+    resumes: Sequence[dict[str, Any]] = (),
 ) -> Path:
     """Validate and write ``<results_dir>/<experiment>/<run>.json``; return its path.
 
@@ -179,7 +189,8 @@ def write_run_result(
     SHA-256 of the dataset's ``meta.json`` (``data_meta_sha256``; ``None`` if the run read no
     shards) and the full config to ``metrics`` and the timestamps. ``git`` is the
     :func:`git_info` captured when the run started; it is read now only if omitted. Nothing is
-    written if validation fails.
+    written if validation fails. ``resumes`` lists the checkpoints the run was restarted from,
+    as ``{"step": int, "checkpoint": str}``, oldest first (empty if it never was).
     """
     obj: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
@@ -195,6 +206,7 @@ def write_run_result(
         "torch_version": torch.__version__,
         "numpy_version": np.__version__,
         "data_meta_sha256": data_meta_sha256,
+        "resumes": [dict(r) for r in resumes],
         "metrics": metrics,
     }
     git = git_info() if git is None else git

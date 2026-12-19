@@ -156,3 +156,10 @@ def test_keep_last_checkpoints_defaults_to_keeping_all(tmp_path: Path) -> None:
 def test_negative_keep_last_checkpoints_raises(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="keep_last_checkpoints"):
         load_config(_write(tmp_path), ["train.keep_last_checkpoints=-1"])
+
+
+def test_resume_from_defaults_to_none_and_loads(tmp_path: Path) -> None:
+    assert load_config(_write(tmp_path)).resume_from is None
+    assert load_config(_write(tmp_path), ["resume_from=latest"]).resume_from == "latest"
+    with pytest.raises(ValueError, match="resume_from"):
+        load_config(_write(tmp_path), ["resume_from=3"])

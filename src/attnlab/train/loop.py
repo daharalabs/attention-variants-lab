@@ -31,7 +31,18 @@ What the results JSON records (see :mod:`attnlab.train.results`):
 * ``train_loss`` is the cross-entropy only; the auxiliary loss is optimised but not reported,
   so runs with and without one stay comparable.
 * ``train_tokens_per_s`` divides the tokens trained on by the wall time spent training,
-  excluding validation and checkpointing.
+  excluding validation and checkpointing; a resumed run adds the training time of every
+  session.
+
+Resuming. Every checkpoint carries the loop's own state next to the weights and the optimiser:
+the ``history`` so far, the training time so far, the partly filled loss window
+(``interval_loss_sum`` and ``interval_updates``) and the earlier ``resumes``. With
+``resume_from`` set, :func:`train` restores all of it and continues at the checkpoint's step.
+Nothing else needs saving: a batch is a pure function of ``(seed, batch index)``, the schedule
+of the update number, and no training operation draws random numbers, so the resumed run's
+numbers equal the uninterrupted run's (``tests/integration/test_resume.py`` checks it with a
+checkpoint in the middle of an eval window, where the loss window is only half full). The
+run's config must equal the checkpoint's; see :func:`train`.
 """
 
 from __future__ import annotations
@@ -41,6 +52,7 @@ import logging
 import math
 import time
 import warnings
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -54,7 +66,13 @@ from attnlab.data.shards import meta_sha256, read_meta, verify_shards
 from attnlab.eval.metrics import validation_loss
 from attnlab.models.decoder import DecoderLM
 from attnlab.positional.extend import apply_transforms
-from attnlab.train.checkpoint import load_checkpoint, save_checkpoint
+from attnlab.train.checkpoint import (
+    latest_checkpoint,
+    load_checkpoint,
+    prune_checkpoints,
+    restore_training,
+    save_checkpoint,
+)
 from attnlab.train.config import RunConfig
 from attnlab.train.device import resolve_device, resolve_precision
 from attnlab.train.optim import build_optimizer, lr_at
@@ -138,12 +156,56 @@ def _check_compatible(cfg: RunConfig) -> None:
         )
 
 
-def train(cfg: RunConfig) -> Path:
+def _first_difference(
+    saved: dict[str, Any], current: dict[str, Any], prefix: str = ""
+) -> str | None:
+    """The dotted key of the first entry where two config dicts differ, or ``None`` if equal.
+
+    Keys are visited in the order of ``saved``, then those only ``current`` has; nested dicts
+    are entered, everything else (numbers, strings, lists, tuples) is compared as a whole.
+    """
+    for key in [*saved, *(k for k in current if k not in saved)]:
+        if key not in saved or key not in current:
+            return prefix + key
+        a, b = saved[key], current[key]
+        if isinstance(a, dict) and isinstance(b, dict):
+            nested = _first_difference(a, b, f"{prefix}{key}.")
+            if nested is not None:
+                return nested
+        elif a != b:
+            return prefix + key
+    return None
+
+
+def _resume_checkpoint(cfg: RunConfig, ckpt_dir: Path) -> Path | None:
+    """The checkpoint ``cfg.resume_from`` names, or ``None`` for no resume (see :func:`train`)."""
+    if cfg.resume_from is None:
+        return None
+    if cfg.resume_from == "latest":
+        return latest_checkpoint(ckpt_dir)
+    path = Path(cfg.resume_from)
+    if not path.is_file():
+        raise FileNotFoundError(f"resume_from checkpoint {path} does not exist")
+    return path
+
+
+def train(cfg: RunConfig, *, on_checkpoint: Callable[[Path], None] | None = None) -> Path:
     """Run ``cfg`` to completion and return the path of the results JSON it wrote.
 
     Checkpoints go to ``<checkpoint_dir>/<experiment>/<run>/step_<n>.pt`` every
     ``checkpoint_every`` updates (never when it is 0) and to ``final.pt`` at the end; the
-    results JSON records the final path under ``checkpoint``.
+    results JSON records the final path under ``checkpoint``. With
+    ``train.keep_last_checkpoints`` positive only that many periodic files are kept.
+    ``on_checkpoint(path)``, if given, is called after every save (periodic and final) and
+    after the pruning that follows it: a Modal run commits its volume there, and a test raises
+    from it to simulate a preemption.
+
+    ``cfg.resume_from`` continues an interrupted run from a checkpoint (a path, or ``"latest"``
+    for the newest file of this run, ``final.pt`` included; no file means a fresh start). The
+    checkpoint's config must equal ``cfg`` once ``transforms`` are applied, ``resume_from``
+    aside, or it raises before any update. The weights come from the checkpoint, so
+    ``init_from`` is not loaded again; ``transforms`` still run (the checkpoint already holds
+    the transformed layout). The results JSON lists each restart under ``resumes``.
 
     ``cfg.transforms`` (for example DroPE) are applied to the model after ``init_from`` is
     loaded; the checkpoints and results JSON then record the transformed model config.
@@ -153,9 +215,11 @@ def train(cfg: RunConfig) -> Path:
     Raises:
         FileExistsError: the results JSON of this ``experiment``/``run`` already exists; it is
             checked first, so no compute is spent. Use a different run name.
+        FileNotFoundError: ``resume_from`` is a path that is not a file.
         ValueError: ``data.seq_len`` exceeds ``model.max_seq_len``, the model's vocabulary
             differs from the shards', or a shard is missing, truncated, edited (SHA-256) or
-            not ``uint16``.
+            not ``uint16``, or ``resume_from``'s checkpoint was saved from a different config
+            (the message names the first differing dotted key).
         RuntimeError: the training loss, the gradient norm or the validation loss became
             non-finite; the message names the step and the last checkpoint this run wrote.
     """
@@ -165,6 +229,8 @@ def train(cfg: RunConfig) -> Path:
             f"result file {target} already exists and would be overwritten; "
             "choose a different run name (or remove the file if the old run is disposable)"
         )
+    ckpt_dir = Path(cfg.checkpoint_dir) / cfg.experiment / cfg.run
+    resume_path = _resume_checkpoint(cfg, ckpt_dir)
     started_at = _now()
     git = git_info()
     set_seed(cfg.seed)
@@ -177,7 +243,7 @@ def train(cfg: RunConfig) -> Path:
         # copy so the caller's config keeps describing the model it asked for.
         cfg = copy.deepcopy(cfg)
     model = DecoderLM(cfg.model).to(device)
-    if cfg.init_from is not None:
+    if cfg.init_from is not None and resume_path is None:  # a checkpoint holds the weights
         load_checkpoint(Path(cfg.init_from), model=model)
     apply_transforms(model, cfg.transforms)  # after loading: the checkpoint has the old layout
     optimizer = build_optimizer(model, cfg.optim)
@@ -187,7 +253,6 @@ def train(cfg: RunConfig) -> Path:
         data_dir, "train", cfg.data.batch_size, cfg.data.seq_len, cfg.seed
     )
     val_loader = TokenShardLoader(data_dir, "val", cfg.data.batch_size, cfg.data.seq_len, cfg.seed)
-    ckpt_dir = Path(cfg.checkpoint_dir) / cfg.experiment / cfg.run
     final_path = ckpt_dir / "final.pt"
 
     t, o = cfg.train, cfg.optim
@@ -198,7 +263,38 @@ def train(cfg: RunConfig) -> Path:
     final_train_loss_avg = float("nan")
     interval_loss_sum = 0.0  # cross-entropy summed over the updates since the last history entry
     interval_updates = 0
+    resumes: list[dict[str, Any]] = []
+    start = 0
     last_checkpoint: Path | None = None
+    if resume_path is not None:
+        current = {k: v for k, v in cfg.to_dict().items() if k != "resume_from"}
+
+        def require_same_config(saved: dict[str, Any]) -> None:
+            differs = _first_difference(
+                {k: v for k, v in saved.items() if k != "resume_from"}, current
+            )
+            if differs is not None:
+                raise ValueError(
+                    f"cannot resume from {resume_path}: config key {differs!r} differs from the "
+                    "checkpoint's (a resumed run must use the config it started with)"
+                )
+
+        start, _, state = restore_training(
+            resume_path, model=model, optimizer=optimizer, check_config=require_same_config
+        )
+        history = list(state["history"])
+        train_seconds = float(state["train_seconds"])
+        interval_loss_sum = float(state["interval_loss_sum"])
+        interval_updates = int(state["interval_updates"])
+        resumes = [dict(r) for r in state["resumes"]]
+        resumes.append({"step": start, "checkpoint": str(resume_path)})
+        last_checkpoint = resume_path
+        if history and history[-1]["val_loss"] is not None:
+            # the numbers of the last evaluation: all a run resumed from final.pt reports
+            final_train_loss = float(history[-1]["train_loss"])
+            final_train_loss_avg = float(history[-1]["train_loss_avg"])
+            final_val_loss = float(history[-1]["val_loss"])
+        log.info("resuming %s/%s from %s at step %d", cfg.experiment, cfg.run, resume_path, start)
     if device.type == "cuda":
         torch.cuda.reset_peak_memory_stats(device)
 
@@ -212,6 +308,15 @@ def train(cfg: RunConfig) -> Path:
             stacklevel=2,
         )
 
+    def loop_state() -> dict[str, Any]:
+        return {
+            "history": history,
+            "train_seconds": train_seconds,
+            "interval_loss_sum": interval_loss_sum,
+            "interval_updates": interval_updates,
+            "resumes": resumes,
+        }
+
     log.info(
         "run %s/%s on %s, %s",
         cfg.experiment,
@@ -222,7 +327,7 @@ def train(cfg: RunConfig) -> Path:
     model.train()
     _sync(device)
     clock = time.perf_counter()
-    for update in range(t.max_steps):
+    for update in range(start, t.max_steps):
         lr = lr_at(
             update,
             base_lr=o.lr,
@@ -310,13 +415,31 @@ def train(cfg: RunConfig) -> Path:
             train_seconds += time.perf_counter() - clock  # the save is not training time
             last_checkpoint = ckpt_dir / f"step_{completed}.pt"
             save_checkpoint(
-                last_checkpoint, model=model, optimizer=optimizer, step=completed, cfg=cfg
+                last_checkpoint,
+                model=model,
+                optimizer=optimizer,
+                step=completed,
+                cfg=cfg,
+                loop_state=loop_state(),
             )
+            if t.keep_last_checkpoints > 0:
+                prune_checkpoints(ckpt_dir, t.keep_last_checkpoints)
+            if on_checkpoint is not None:
+                on_checkpoint(last_checkpoint)
             clock = time.perf_counter()
     _sync(device)
     train_seconds += time.perf_counter() - clock
 
-    save_checkpoint(final_path, model=model, optimizer=optimizer, step=t.max_steps, cfg=cfg)
+    save_checkpoint(
+        final_path,
+        model=model,
+        optimizer=optimizer,
+        step=t.max_steps,
+        cfg=cfg,
+        loop_state=loop_state(),
+    )
+    if on_checkpoint is not None:
+        on_checkpoint(final_path)
     tokens_seen = t.max_steps * t.grad_accum * cfg.data.batch_size * cfg.data.seq_len
     metrics: dict[str, Any] = {
         "final_train_loss": final_train_loss,
@@ -341,4 +464,5 @@ def train(cfg: RunConfig) -> Path:
         data_meta_sha256=meta_sha256(data_dir),
         checkpoint=str(final_path),
         git=git,
+        resumes=resumes,
     )
