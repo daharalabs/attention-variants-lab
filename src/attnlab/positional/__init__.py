@@ -7,4 +7,8 @@ Importing this package imports every scheme module, which registers it; scheme m
 added to the list below as they land.
 """
 
-from attnlab.positional import base, registry  # noqa: F401
+from attnlab.positional import (  # noqa: F401
+    base,
+    registry,
+    rope,
+)

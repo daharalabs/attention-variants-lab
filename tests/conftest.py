@@ -2,8 +2,20 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from typing import Any
+
 import pytest
 import torch
+
+import attnlab.attention
+import attnlab.positional  # noqa: F401  (imports every scheme module, which registers it)
+from _kwargs import MIXER_TEST_KWARGS, positional_for
+from attnlab.attention.base import Mixer, MixerConfig
+from attnlab.attention.registry import build_mixer, mixer_class, mixer_names
+from attnlab.positional.registry import build_positional
+
+__all__ = ["MIXER_TEST_KWARGS", "positional_for"]  # re-exported for tests
 
 TIER_MARKERS = ("unit", "integration", "regression")
 
@@ -29,3 +41,42 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     for item in items:
         if item.get_closest_marker("gpu"):
             item.add_marker(skip_gpu)
+
+
+def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
+    """Parametrise any test that takes ``mixer_name`` over every registered mixer.
+
+    This is the only such hook: a second definition would silently replace this one.
+    """
+    if "mixer_name" in metafunc.fixturenames:
+        metafunc.parametrize("mixer_name", mixer_names())
+
+
+@pytest.fixture
+def tiny_mixer_cfg() -> MixerConfig:
+    """Tiny shapes shared by the contract tests (``head_dim * n_heads == d_model``)."""
+    return MixerConfig(d_model=32, n_heads=4, n_kv_heads=2, head_dim=8, n_layers=2, max_seq_len=64)
+
+
+@pytest.fixture
+def make_mixer(tiny_mixer_cfg: MixerConfig) -> Callable[..., Mixer]:
+    """Factory ``make(name, positional=None, **kwargs)`` building a seeded tiny mixer.
+
+    ``positional`` defaults to :func:`positional_for`; ``kwargs`` override the mixer's entry
+    in ``MIXER_TEST_KWARGS``.
+    """
+
+    def make(name: str, positional: str | None = None, **kwargs: Any) -> Mixer:
+        torch.manual_seed(0)
+        cfg = tiny_mixer_cfg
+        scheme = positional or positional_for(mixer_class(name))
+        pos = build_positional(
+            scheme,
+            d_model=cfg.d_model,
+            n_heads=cfg.n_heads,
+            head_dim=cfg.head_dim,
+            max_seq_len=cfg.max_seq_len,
+        )
+        return build_mixer(name, cfg, pos, 0, **{**MIXER_TEST_KWARGS[name], **kwargs})
+
+    return make
