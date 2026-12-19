@@ -16,17 +16,18 @@ make setup        # uv sync --all-groups, then installs the pre-commit hooks
 make lint test    # must pass before you open a PR
 ```
 
-`make setup` does not install the optional extras. The CUDA-only kernels
-(`flash-linear-attention`) and the Modal client are opt-in and never required for the tests:
+`make setup` does not install the optional extras. Which torch you get depends on the extra:
 
-```bash
-uv sync --all-groups --extra gpu      # CUDA machines only
-uv sync --all-groups --extra modal    # to launch GPU experiments
-```
+| Command | torch | Use for |
+| --- | --- | --- |
+| `uv sync --all-groups` | Default PyPI wheel (CUDA build on Linux, CPU/MPS on macOS) | Local development, GPU boxes |
+| `uv sync --all-groups --extra cpu` | Small CPU-only wheel from the PyTorch CPU index | CI and CPU-only machines |
+| `uv sync --all-groups --extra gpu` | Default PyPI wheel plus `flash-linear-attention` (CUDA only) | Running the Triton kernels |
+| `uv sync --all-groups --extra modal` | Default PyPI wheel plus the Modal client | Launching GPU experiments |
 
-On Linux, `uv sync` installs the CPU-only PyTorch wheel (see `[tool.uv.sources]` in
-`pyproject.toml`) so CI stays fast. GPU experiments run inside Modal containers that install a
-CUDA build of torch in their own image; do not use a local `uv sync` on Linux for GPU work.
+The `cpu` and `gpu` extras are mutually exclusive. None of the extras is needed to run the test
+suite. Pass flags through the Makefile with `make setup SYNC_ARGS="--extra cpu"`. Keep
+`uv.lock` current with `uv lock`; CI installs with `--locked` and fails if it is stale.
 
 ## Test tiers
 
@@ -36,9 +37,11 @@ CUDA build of torch in their own image; do not use a local `uv sync` on Linux fo
 | Integration | `tests/integration` | `integration` | Several components together, such as model plus training step |
 | Regression | `tests/regression` | `regression` | Pinned numbers and golden outputs that catch silent drift |
 
-Extra markers: `gpu` (needs CUDA; auto-skipped without it) and `slow` (deselect with
-`-m "not slow"`). Run a tier with `make test-unit`, `make test-integration` or
-`make test-regression`; `make cov` adds a coverage report.
+Every test must carry exactly one tier marker; collection fails otherwise, because tiers are
+selected by marker. Extra markers: `gpu` (needs CUDA; auto-skipped without it) and `slow`
+(deselect with `-m "not slow"`). `make test` runs plain `pytest` (everything under `testpaths`);
+`make test-unit`, `make test-integration` and `make test-regression` select a tier with
+`-m`; `make cov` adds a coverage report.
 
 ## Branches and commits
 
@@ -84,6 +87,25 @@ Use at least three seeds for any claimed difference. Start from the
 - Fill in the PR template.
 - `make lint test` and `make typecheck` pass locally; CI runs the same checks.
 - Keep PRs focused. Unrelated cleanups go in their own PR.
+
+## Cutting a release
+
+Releases are tagged from `main` and published by `.github/workflows/release.yml`.
+
+1. On a branch, rename `## [Unreleased]` in `CHANGELOG.md` to `## [X.Y.Z] - YYYY-MM-DD`, add a
+   fresh empty `## [Unreleased]` above it, and update the link references at the bottom.
+2. Bump `__version__` in `src/attnlab/__init__.py` to `X.Y.Z`.
+3. Open a PR, get CI green and merge it.
+4. Tag the merge commit on `main` and push the tag:
+   ```bash
+   git checkout main && git pull
+   git tag vX.Y.Z
+   git push origin vX.Y.Z
+   ```
+
+The workflow refuses to publish unless the tagged commit is on `main`, the tag matches
+`__version__`, the changelog has a non-empty `[X.Y.Z]` section, and the test suite passes. The
+section becomes the GitHub Release notes.
 
 By contributing you agree that your contributions are licensed under the repository's MIT
 licence and that you will follow the [Code of Conduct](CODE_OF_CONDUCT.md).
