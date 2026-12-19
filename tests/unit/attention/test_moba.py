@@ -172,9 +172,13 @@ def test_gqa_heads_share_pooled_keys(make_mixer: MakeMixer):
     torch.testing.assert_close(got, _naive_gate(mixer, q, k), atol=1e-10, rtol=0)
 
 
-@pytest.mark.parametrize("option", [{"qk_norm": True}, {"sink_logit": True}])
-def test_mha_options_are_forwarded(make_mixer: MakeMixer, option: dict[str, bool]):
-    mixer = _moba(make_mixer("moba", **option))
+def test_mha_options_are_forwarded(make_mixer: MakeMixer):
+    """A dropped keyword would leave the module without its parameters; the numeric effect of
+    ``logit_scale`` is checked for every MHA subclass in ``test_mha_option_contract.py``."""
+    mixer = _moba(make_mixer("moba", qk_norm=True, sink_logit=True, logit_scale=2.0))
+    assert mixer.q_norm is not None and mixer.k_norm is not None
+    assert mixer.sink_logit is not None and mixer.sink_logit.shape == (mixer.cfg.n_heads,)
+    assert mixer.logit_scale == 2.0
     x = torch.randn(1, 13, 32)
     assert bool(torch.isfinite(_forward(mixer, x)).all())
 
