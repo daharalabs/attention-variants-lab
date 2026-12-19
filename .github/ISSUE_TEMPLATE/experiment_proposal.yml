@@ -1,0 +1,43 @@
+name: Experiment proposal
+description: Propose a controlled experiment comparing variants.
+title: "[Experiment]: "
+labels: ["type: experiment"]
+body:
+  - type: textarea
+    id: hypothesis
+    attributes:
+      label: Hypothesis
+      description: A claim that the result can confirm or refute.
+      placeholder: "GQA with 4 KV heads matches MHA perplexity within 1% while cutting KV-cache memory 4x."
+    validations:
+      required: true
+  - type: input
+    id: metric
+    attributes:
+      label: Metric
+      placeholder: "validation perplexity, tokens/s, peak KV-cache MB, needle-in-haystack accuracy"
+    validations:
+      required: true
+  - type: textarea
+    id: controls
+    attributes:
+      label: Controls
+      description: What is held fixed (model size, data, tokens seen, optimiser, learning-rate schedule)?
+    validations:
+      required: true
+  - type: input
+    id: seeds
+    attributes:
+      label: Seeds
+      description: At least three seeds for any claimed difference.
+      placeholder: "0, 1, 2"
+    validations:
+      required: true
+  - type: textarea
+    id: compute
+    attributes:
+      label: Compute estimate
+      description: GPU type, GPU-hours and approximate cost on Modal.
+      placeholder: "1x A100-40GB, ~6 GPU-hours, ~$15"
+    validations:
+      required: true
