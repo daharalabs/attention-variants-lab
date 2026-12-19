@@ -55,6 +55,9 @@ class Mixer(nn.Module, ABC):
     Attributes:
         pos: the positional scheme. Public and rebindable on purpose, so a model transform
             (for example a context-extension method) can swap it after construction.
+        W_o: the output projection, an ``nn.Linear``. Every mixer must expose it under this
+            name: the model scales it at initialisation by ``1 / sqrt(2 * n_layers)`` and
+            refuses to build a mixer without it.
         aux_loss: optional auxiliary training loss; a mixer sets it to ``None`` at the start
             of each forward and to a scalar tensor if it has one.
     """

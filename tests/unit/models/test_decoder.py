@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import math
+from typing import Any
 
 import pytest
 import torch
 from torch import Tensor
 
+from attnlab.attention import registry
 from attnlab.attention.base import Mixer
 from attnlab.attention.cache import Cache
 from attnlab.attention.mha import GQA, MQA, StandardMHA
@@ -37,14 +39,25 @@ def test_no_bias_parameters() -> None:
 
 
 def test_embeddings_are_tied() -> None:
-    model = DecoderLM(_tiny())
-    assert not hasattr(model, "lm_head")
-    names = [n for n, _ in model.named_parameters()]
-    assert "tok_emb.weight" in names
-    # a gradient through the logits reaches the embedding (there is no separate head weight)
-    idx = torch.randint(0, 64, (1, 5))
-    model(idx).logits.sum().backward()
-    assert model.tok_emb.weight.grad is not None
+    torch.manual_seed(0)
+    cfg = _tiny()
+    model = DecoderLM(cfg)
+    # no parameter other than the embedding has the [vocab, d_model] shape of an output head
+    head_shaped = [n for n, p in model.named_parameters() if p.shape == (64, 32)]
+    assert head_shaped == ["tok_emb.weight"]
+    # the logits are the final hidden state times the embedding matrix transposed
+    hidden: list[torch.Tensor] = []
+    model.final_norm.register_forward_hook(lambda _m, _a, out: hidden.append(out))
+    idx = torch.randint(0, 64, (2, 5))
+    logits = model(idx).logits
+    torch.testing.assert_close(logits, hidden[0] @ model.tok_emb.weight.T, atol=1e-6, rtol=0)
+    # and the head stays tied if the weight is replaced in place
+    with torch.no_grad():
+        model.tok_emb.weight.mul_(2.0)
+    hidden.clear()
+    torch.testing.assert_close(
+        model(idx).logits, hidden[0] @ model.tok_emb.weight.T, atol=1e-6, rtol=0
+    )
 
 
 def test_param_count_base_30m() -> None:
@@ -241,3 +254,14 @@ def test_init_scales_residual_projections() -> None:
     assert block.ffn.W_1.weight.std().item() == pytest.approx(0.02, rel=0.05)
     assert block.ffn.W_2.weight.std().item() == pytest.approx(residual, rel=0.05)
     assert block.mixer.W_o.weight.std().item() == pytest.approx(residual, rel=0.05)  # type: ignore[union-attr,operator]
+
+
+def test_mixer_without_w_o_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+    class NoOutputProjection(StandardMHA):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            del self.W_o
+
+    monkeypatch.setitem(registry._MIXERS, "no_w_o", NoOutputProjection)
+    with pytest.raises(AttributeError, match=r"NoOutputProjection.*W_o"):
+        DecoderLM(_tiny(mixer="no_w_o"))
