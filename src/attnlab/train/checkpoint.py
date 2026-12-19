@@ -136,15 +136,22 @@ def latest_checkpoint(run_dir: Path) -> Path | None:
     return steps[-1][1] if steps else None
 
 
-def prune_checkpoints(run_dir: Path, keep: int) -> list[Path]:
+def prune_checkpoints(run_dir: Path, keep: int, *, protect: Path | None = None) -> list[Path]:
     """Delete all but the ``keep`` newest ``step_<n>.pt`` files of ``run_dir``.
 
     ``final.pt`` is never deleted. ``keep == 0`` means "keep everything" and deletes nothing.
-    Returns the paths deleted, oldest first.
+    "Newest" means the highest step number, which is not always the file written last (a run
+    resumed from an older checkpoint may find later, stale files); pass the file just written as
+    ``protect`` and it is never deleted, whatever its number. Returns the paths deleted, oldest
+    first.
     """
     if keep <= 0:
         return []
-    doomed = [path for _, path in _step_checkpoints(Path(run_dir))[:-keep]]
+    doomed = [
+        path
+        for _, path in _step_checkpoints(Path(run_dir))[:-keep]
+        if protect is None or path != Path(protect)
+    ]
     for path in doomed:
         path.unlink()
     return doomed
