@@ -13,6 +13,7 @@ from attnlab.attention import (  # noqa: F401
     base,
     cache,
     core,
+    csa,
     deltanet,
     differential,
     dsa,
