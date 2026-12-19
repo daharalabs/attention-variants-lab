@@ -21,11 +21,14 @@ The two patterns, with stride ``l`` and query position ``i`` (both intersected w
   B = ``{j : (i - j) mod l = 0}`` (every ``l``-th position back).
 * ``sparse_fixed``: A = ``{j : floor(j / l) = floor(i / l)}`` (the query's own block),
   B = ``{j : j mod l in [l - c, l - 1]}`` (the last ``c`` "summary" columns of every block).
+  The paper writes this set as ``{l - c, ..., l}``; this code takes the ``c`` columns
+  ``[l - c, l - 1]``, which matches the paper's prose ("c summary columns") and 0-based
+  indexing.
 
-The paper's factorisation across heads is used: the first half of the heads attend with
-pattern A and the second half with pattern B, so it needs an even number of heads. A query
-with no visible key in a head (the fixed pattern B before the first summary column) outputs
-zero for that head rather than NaN.
+One reading of the paper's Eq. 8 is used (the paper also allows merged or interleaved
+patterns): the first half of the heads attend with pattern A and the second half with
+pattern B, so it needs an even number of heads. A query with no visible key in a head (the
+fixed pattern B before the first summary column) outputs zero for that head rather than NaN.
 
 Everything else (projections, rotation, positional bias, cache) is inherited from
 :class:`~attnlab.attention.mha.MHA`; this class only overrides the mask hook.

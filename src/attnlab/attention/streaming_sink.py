@@ -27,10 +27,11 @@ positions be chosen then:
   cache, so cache tokens 0-3 and 6-8 decoding token 9 get positions 0-7 and the rotation
   never leaves the range the model was trained on, however long the stream runs. Without a
   cache (a plain full forward) the true positions are used. For a single-token step the
-  largest position is at most ``n_sink + window``; a prefill chunk longer than the window
+  largest position is fewer than ``n_sink + window``; a prefill chunk longer than the window
   also gets contiguous slots, so it can exceed that.
 
-``last_key_positions`` holds the key positions the latest call rotated with.
+``last_key_positions`` holds the key positions the latest call rotated with; it is
+diagnostic only (a plain tensor attribute, not a buffer, so ``.to()`` does not move it).
 
 Knowledge-base note: ``knowledge_base/notes/attention-sinks.md``.
 Primary source: Xiao et al., "Efficient Streaming Language Models with Attention Sinks",
@@ -59,13 +60,14 @@ class StreamingSink(MHA):
     Args:
         n_sink: number of initial tokens kept for good (the paper uses 4; 0 gives a plain
             sliding window).
-        window: positions each query reads besides the sinks, itself included.
+        window: each query reads its last ``window`` positions (itself included), plus the
+            sinks.
         reindex_positions: rotate with slot positions inside the cache instead of true
             positions (see the module docstring).
         qk_norm, impl: as in :class:`~attnlab.attention.mha.MHA`.
 
     Uses ``cfg.n_kv_heads`` key/value heads. Projections and the attention itself are inherited
-    from :class:`~attnlab.attention.mha.MHA`, like :class:`SlidingWindow` this class only
+    from :class:`~attnlab.attention.mha.MHA`; like :class:`SlidingWindow` this class only
     overrides the cache, mask and rotation-position hooks (it is not a ``SlidingWindow``
     subclass because its cache is a different type).
     """

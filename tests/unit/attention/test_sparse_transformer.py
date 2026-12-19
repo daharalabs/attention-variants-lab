@@ -26,7 +26,7 @@ def _nope(d_model: int = 32, n_heads: int = 4) -> NoPE:
 
 
 def _strided_selector(stride: int) -> Selector:
-    """The sets of Child et al. Sec. 4.2, written out per head (A: first half, B: second)."""
+    """The sets of Child et al. Sec. 4.3, written out per head (A: first half, B: second)."""
 
     def select(h: int, i: int, scores: torch.Tensor) -> list[int]:
         if h < HEADS // 2:  # A_i = {max(0, i - l), ..., i}
@@ -37,7 +37,7 @@ def _strided_selector(stride: int) -> Selector:
 
 
 def _fixed_selector(stride: int, n_summary: int) -> Selector:
-    """Sec. 4.2 fixed sets: own block (A), the last ``c`` columns of every block (B)."""
+    """Sec. 4.3 fixed sets: own block (A), the last ``c`` columns of every block (B)."""
 
     def select(h: int, i: int, scores: torch.Tensor) -> list[int]:
         if h < HEADS // 2:

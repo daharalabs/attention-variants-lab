@@ -60,7 +60,7 @@ def test_topk_actually_restricts(make_mixer: MakeMixer):
     assert not torch.allclose(_forward(mixer, x), _forward(full, x), atol=1e-4)
 
 
-def test_topk_selection_matches_full_in_decode(make_mixer: MakeMixer):
+def test_topk_decode_selection_matches_full(make_mixer: MakeMixer):
     mixer = _topk(make_mixer("topk", k=3))
     x = torch.randn(2, 13, 32)
     full = _forward(mixer, x)
