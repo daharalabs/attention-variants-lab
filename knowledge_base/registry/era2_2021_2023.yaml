@@ -1,0 +1,775 @@
+# Era 2 (2021-2023): position extension, KV sharing, recurrent state returns.
+# Generated and checked against the arXiv API on 2026-12-19. launch_date = earliest public primary-source date found; date_verified false means not confirmed from a primary source (see date_note).
+- slug: delta-rule-fwp
+  mechanism: Delta rule for linear attention (Delta Network / DeltaNet precursor)
+  family: linear
+  arxiv_id: '2102.11174'
+  title: Linear Transformers Are Secretly Fast Weight Programmers
+  first_author: Schlag
+  authors_short: Imanol Schlag, Kazuki Irie, Jurgen Schmidhuber
+  arxiv_v1_date: 2021-02-22
+  launch_date: 2021-02-22
+  date_source: arXiv API <published> (export.arxiv.org/api/query?id_list=2102.11174)
+  primary_url: https://arxiv.org/abs/2102.11174
+  pdf_cached: true
+  date_verified: true
+  date_note: Venue ICML 2021 confirmed on the PDF first page (Proceedings of the 38th ICML). The paper calls the model 'Delta Network'.
+  first_appearance_note: The error-correcting delta write is the Widrow-Hoff rule (1960). Schlag, Munkhdalai, Schmidhuber 'Learning Associative Inference Using Fast Weight Memory' (arXiv 2011.07831, 2020-11-16)
+    used a related fast-weight update; this paper (Feb 2021) is the first to put the delta rule into linear attention. The 2024 paper (2406.06484) only parallelised it.
+  venue: ICML 2021
+  in_course_minimum: true
+  problem_at_the_time: Linear attention only ever adds key-value pairs to a fixed-size memory, so beyond d_dot associations it cannot correct or overwrite stored items.
+  buys:
+  - Constant-size state (no KV cache) with an error-correcting write
+  - Can revise stale key-value associations
+  - Works without positional encoding
+  - Test ppl 29.4 vs >260 for plain linear attention without context truncation (WikiText-103)
+  costs:
+  - Still behind softmax at equal size (medium 31.5 vs 29.6 test ppl)
+  - Capacity capped at d_dot associations
+  - Sequential recurrence in this paper; parallel training only arrived in 2024
+  pick_when: Constant-memory decoding where in-context overwrite/recall matters; the base of DeltaNet and Gated DeltaNet.
+  note_file: notes/delta-rule-fwp.md
+- slug: rope
+  mechanism: Rotary Position Embedding (RoPE, RoFormer)
+  family: positional
+  arxiv_id: '2104.09864'
+  title: 'RoFormer: Enhanced Transformer with Rotary Position Embedding'
+  first_author: Su
+  authors_short: Jianlin Su, Yu Lu, Shengfeng Pan et al.
+  arxiv_v1_date: 2021-04-20
+  launch_date: 2021-03-23
+  date_source: 'GitHub API: ZhuiyiTechnology/roformer README commit 2f93b7c, 2021-03-23T13:27:58Z (first public RoPE description, links original Chinese blog kexue.fm/archives/8265); arXiv v1 2021-04-20'
+  primary_url: https://arxiv.org/abs/2104.09864
+  pdf_cached: true
+  date_verified: false
+  date_note: launch_date is an upper bound verified through GitHub (repo created 2021-03-22; README first describes RoPE on 2021-03-23). The original blog post by Jianlin Su (kexue.fm/archives/8265, cited
+    by the README) is probably the same day or earlier but kexue.fm returns 403 to automated clients, so its date could not be confirmed.
+  first_appearance_note: RoPE appeared in a Chinese blog post by Jianlin Su (kexue.fm/archives/8265) and a GitHub release before the arXiv paper (2021-04-20). The ALiBi paper (p. 4) says RoPE was popularised
+    by GPT-J.
+  venue: null
+  in_course_minimum: true
+  problem_at_the_time: Position was added to inputs (absolute) or to logits (relative bias); neither gave a clean relative-distance dot product that also works with linear attention.
+  buys:
+  - Relative position inside a plain q.k dot product with no extra parameters
+  - Orthogonal rotation keeps norms; works with linear attention and KV caching
+  - Long-term decay of attention with distance
+  costs:
+  - Fails beyond the trained length without extension (motivates PI, NTK, YaRN)
+  - Paper does not test extrapolation; GLUE results mixed (Table 2)
+  - Pair layout (interleaved vs half-split) is a checkpoint-compatibility trap
+  pick_when: Default position scheme for a decoder LLM; pair with a context-extension recipe for longer inference.
+  note_file: notes/rope.md
+- slug: alibi
+  mechanism: Attention with Linear Biases (ALiBi)
+  family: positional
+  arxiv_id: '2108.12409'
+  title: 'Train Short, Test Long: Attention with Linear Biases Enables Input Length Extrapolation'
+  first_author: Press
+  authors_short: Ofir Press, Noah A. Smith, Mike Lewis
+  arxiv_v1_date: 2021-08-27
+  launch_date: 2021-08-27
+  date_source: arXiv API <published> (export.arxiv.org/api/query?id_list=2108.12409)
+  primary_url: https://arxiv.org/abs/2108.12409
+  pdf_cached: true
+  date_verified: true
+  date_note: Venue confirmed on the PDF first page (Published as a conference paper at ICLR 2022).
+  first_appearance_note: The code repo ofirpress/attention_with_linear_biases was created 2021-08-24, three days before the arXiv v1 (repo creation date only; visibility history unknown).
+  venue: ICLR 2022
+  in_course_minimum: true
+  problem_at_the_time: Models trained at length L fail at longer inputs; sinusoidal embeddings stop improving within about 50 tokens past L, and the T5 bias extrapolates but trains at least 2x slower.
+  buys:
+  - No position embeddings; zero extra parameters
+  - Extrapolates to about 2x training length, usable to ~10k
+  - 1.3B model trained at 1024 matches sinusoidal at 2048 with 11% less memory and 11% faster
+  costs:
+  - Strong recency bias; peaks around 2x trained length
+  - Needs bias support in attention kernels
+  - Largely displaced by RoPE-based extension in open LLMs
+  pick_when: Small/medium models where cheap train-short-test-long extrapolation matters and RoPE checkpoint compatibility does not.
+  note_file: notes/alibi.md
+- slug: s4
+  mechanism: S4 (Structured State Spaces)
+  family: recurrent-state
+  arxiv_id: '2111.00396'
+  title: Efficiently Modeling Long Sequences with Structured State Spaces
+  first_author: Gu
+  authors_short: Albert Gu, Karan Goel, Christopher Re
+  arxiv_v1_date: 2021-10-31
+  launch_date: 2021-10-31
+  date_source: arXiv API <published> (export.arxiv.org/api/query?id_list=2111.00396)
+  primary_url: https://arxiv.org/abs/2111.00396
+  pdf_cached: true
+  date_verified: true
+  date_note: arXiv <published> is 2021-10-31. Venue from the arXiv comment ('ICLR 2022 (Outstanding Paper HM)').
+  first_appearance_note: Builds on HiPPO (2020) and LSSL (2021).
+  venue: ICLR 2022
+  in_course_minimum: false
+  problem_at_the_time: Models failed on dependencies of 10,000+ steps; Path-X (16k) was unsolved and earlier SSMs were too expensive.
+  buys:
+  - SOTA on every Long Range Arena task incl. Path-X
+  - 91% sCIFAR-10; within 0.8 ppl of Transformers on WikiText-103
+  - 60x faster generation
+  costs:
+  - LTI, no content selection
+  - Intricate NPLR/Cauchy kernel
+  - Naive diagonalisation numerically unstable
+  pick_when: Long continuous signals and as the base for H3/Mamba.
+  note_file: notes/s4.md
+  added_by_kb: true
+- slug: palm-mqa-rope
+  mechanism: PaLM (multi-query attention and RoPE at 540B)
+  family: foundation
+  arxiv_id: '2204.02311'
+  title: 'PaLM: Scaling Language Modeling with Pathways'
+  first_author: Chowdhery
+  authors_short: Aakanksha Chowdhery, Sharan Narang, Jacob Devlin et al.
+  arxiv_v1_date: 2022-04-05
+  launch_date: 2022-04-05
+  date_source: arXiv API <published> (export.arxiv.org/api/query?id_list=2204.02311)
+  primary_url: https://arxiv.org/abs/2204.02311
+  pdf_cached: true
+  date_verified: true
+  date_note: 'No venue on the arXiv record or first page. MQA itself: Shazeer, arXiv 1911.02150 (2019-11-06).'
+  first_appearance_note: ''
+  venue: null
+  in_course_minimum: false
+  problem_at_the_time: 'Autoregressive decoding is memory-bandwidth bound: MHA key/value tensors are not shared across examples.'
+  buys:
+  - MQA reduces KV cache by the number of heads at no measured training cost
+  - RoPE chosen for better long-sequence behaviour
+  - 'Parallel layers: about 15% faster training'
+  costs:
+  - No attention ablation numbers in the text read
+  - Parallel layers cost a little quality at 8B
+  - Single KV head replicates across tensor-parallel shards
+  pick_when: Maximum KV-cache reduction for very large decoders; otherwise GQA.
+  note_file: notes/palm-mqa-rope.md
+  added_by_kb: true
+- slug: flashattention
+  mechanism: FlashAttention (IO-aware exact attention)
+  family: kernel
+  arxiv_id: '2205.14135'
+  title: 'FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness'
+  first_author: Dao
+  authors_short: Tri Dao, Daniel Y. Fu, Stefano Ermon et al.
+  arxiv_v1_date: 2022-05-27
+  launch_date: 2022-05-27
+  date_source: arXiv API <published> (export.arxiv.org/api/query?id_list=2205.14135)
+  primary_url: https://arxiv.org/abs/2205.14135
+  pdf_cached: true
+  date_verified: true
+  date_note: Venue not stated in the arXiv record or on the PDF first page, so it is left null.
+  first_appearance_note: The code repo Dao-AILab/flash-attention was created 2022-05-19, eight days before the arXiv v1 (repo creation date only).
+  venue: null
+  in_course_minimum: false
+  problem_at_the_time: Approximate attention cut FLOPs but not wall-clock time; standard attention is memory-bound because it writes N x N matrices to GPU HBM.
+  buys:
+  - Exact attention with O(N) extra memory
+  - Up to 3x end-to-end GPT-2 speedup and 15% over MLPerf BERT record
+  - Enables longer context at the same wall clock
+  costs:
+  - Hand-written CUDA kernels per head dim/architecture
+  - Extra FLOPs from recomputation
+  - Suboptimal work partitioning (fixed by FlashAttention-2)
+  pick_when: Always for exact softmax attention on GPUs; fall back to SDPA for unsupported masks/biases.
+  note_file: notes/flashattention.md
+- slug: xpos
+  mechanism: xPos / LeX Transformer
+  family: positional
+  arxiv_id: '2212.10554'
+  title: A Length-Extrapolatable Transformer
+  first_author: Sun
+  authors_short: Yutao Sun, Li Dong, Barun Patra et al.
+  arxiv_v1_date: 2022-12-20
+  launch_date: 2022-12-20
+  date_source: arXiv API <published> (export.arxiv.org/api/query?id_list=2212.10554)
+  primary_url: https://arxiv.org/abs/2212.10554
+  pdf_cached: true
+  date_verified: true
+  date_note: Venue not stated on the arXiv record or PDF first page; left null.
+  first_appearance_note: ''
+  venue: null
+  in_course_minimum: false
+  problem_at_the_time: RoPE could not handle lengths beyond training and ALiBi extrapolated but sacrificed quality (0.2-0.3 ppl worse than RoPE).
+  buys:
+  - Keeps falling perplexity out to 4k (20.73) when trained at 1024, where RoPE hits 294
+  - Better in-length ppl than RoPE (17.54 vs 17.74)
+  - Attention-resolution metric to reason about extrapolation
+  costs:
+  - Needs blockwise causal attention at inference for the gains
+  - Decay hyperparameter set by hand; one 24-layer model on a Pile subset
+  - The paper itself argues explicit decay is not essential
+  pick_when: Research baseline for decaying rotary schemes in from-scratch extrapolation studies.
+  note_file: notes/xpos.md
+- slug: h3
+  mechanism: H3 (Hungry Hungry Hippos)
+  family: recurrent-state
+  arxiv_id: '2212.14052'
+  title: 'Hungry Hungry Hippos: Towards Language Modeling with State Space Models'
+  first_author: Fu
+  authors_short: Daniel Y. Fu, Tri Dao, Khaled K. Saab et al.
+  arxiv_v1_date: 2022-12-28
+  launch_date: 2022-12-28
+  date_source: arXiv API <published> (export.arxiv.org/api/query?id_list=2212.14052)
+  primary_url: https://arxiv.org/abs/2212.14052
+  pdf_cached: true
+  date_verified: true
+  date_note: Venue from the arXiv comment ('ICLR 2023 Camera-Ready (Notable-top-25% / Spotlight)').
+  first_appearance_note: ''
+  venue: ICLR 2023
+  in_course_minimum: false
+  problem_at_the_time: SSMs lagged attention in language modelling (recall and token comparison) and ran slowly on GPUs.
+  buys:
+  - Within 0.4 ppl of a Transformer on OpenWebText (21.0 vs 20.6)
+  - Hybrid with 2 attention layers is 1.0 ppl better (19.6)
+  - 'FlashConv: 2x LRA speedup, 2.4x faster hybrid generation'
+  costs:
+  - Best variant is not attention-free
+  - FFT convolution needs a custom kernel
+  - 'LTI: no content-based selection (what Mamba adds)'
+  pick_when: Hybrid SSM/attention baseline; historical step towards Mamba.
+  note_file: notes/h3.md
+- slug: hyena
+  mechanism: Hyena Hierarchy
+  family: recurrent-state
+  arxiv_id: '2302.10866'
+  title: 'Hyena Hierarchy: Towards Larger Convolutional Language Models'
+  first_author: Poli
+  authors_short: Michael Poli, Stefano Massaroli, Eric Nguyen et al.
+  arxiv_v1_date: 2023-02-21
+  launch_date: 2023-02-21
+  date_source: arXiv API <published> (export.arxiv.org/api/query?id_list=2302.10866)
+  primary_url: https://arxiv.org/abs/2302.10866
+  pdf_cached: true
+  date_verified: true
+  date_note: No venue on the arXiv record; PDF read is a version compiled April 21, 2023 ('submitted draft'). Numeric result tables not read.
+  first_appearance_note: ''
+  venue: null
+  in_course_minimum: false
+  problem_at_the_time: Subquadratic attention approximations needed dense attention layers to match Transformers.
+  buys:
+  - Over 50 accuracy points above other implicit/explicit operators on recall tasks
+  - Transformer quality with 20% less training compute at 2K
+  - 2x faster than optimised attention at 8K, 100x at 64K
+  costs:
+  - No constant-state recurrent decoding in this paper
+  - FFT convolutions memory-bound at moderate length
+  - Time-invariant filters
+  pick_when: Very long sequences where O(L log L) convolution is acceptable.
+  note_file: notes/hyena.md
+  added_by_kb: true
+- slug: llama1-rope
+  mechanism: LLaMA (RoPE + RMSNorm + SwiGLU open decoder)
+  family: foundation
+  arxiv_id: '2302.13971'
+  title: 'LLaMA: Open and Efficient Foundation Language Models'
+  first_author: Touvron
+  authors_short: Hugo Touvron, Thibaut Lavril, Gautier Izacard et al.
+  arxiv_v1_date: 2023-02-27
+  launch_date: 2023-02-27
+  date_source: arXiv API <published> (export.arxiv.org/api/query?id_list=2302.13971)
+  primary_url: https://arxiv.org/abs/2302.13971
+  pdf_cached: true
+  date_verified: true
+  date_note: Technical report; no venue.
+  first_appearance_note: ''
+  venue: null
+  in_course_minimum: false
+  problem_at_the_time: Few strong open models; the goal was best performance for a given inference budget.
+  buys:
+  - Strong open base models 7B-65B (1.0-1.4T tokens)
+  - RoPE base architecture targeted by PI/NTK/YaRN
+  - Efficient causal attention (xformers) without storing weights
+  costs:
+  - 2048-token context
+  - MHA only, so large KV cache
+  - Plain RoPE fails past 2048 (ppl>1000 per PI)
+  pick_when: Reference decoder architecture for from-scratch reproductions.
+  note_file: notes/llama1-rope.md
+  added_by_kb: true
+- slug: gqa
+  mechanism: Grouped-Query Attention (GQA)
+  family: kv-cache
+  arxiv_id: '2305.13245'
+  title: 'GQA: Training Generalized Multi-Query Transformer Models from Multi-Head Checkpoints'
+  first_author: Ainslie
+  authors_short: Joshua Ainslie, James Lee-Thorp, Michiel de Jong et al.
+  arxiv_v1_date: 2023-05-22
+  launch_date: 2023-05-22
+  date_source: arXiv API <published> (export.arxiv.org/api/query?id_list=2305.13245)
+  primary_url: https://arxiv.org/abs/2305.13245
+  pdf_cached: true
+  date_verified: true
+  date_note: Venue from the arXiv comment ('Accepted at EMNLP 2023').
+  first_appearance_note: Rabe (2023) independently developed GQA with a public implementation (paper p. 4). MQA itself is Shazeer 2019 (arXiv 1911.02150, earlier era).
+  venue: EMNLP 2023
+  in_course_minimum: true
+  problem_at_the_time: MQA cut the KV cache but cost quality and needed a separately trained model; MHA checkpoints (T5, LLaMA) had a huge decode-time KV cache.
+  buys:
+  - KV cache reduced by H/G
+  - 'Quality near MHA, speed near MQA (T5-XXL GQA-8: 47.1 avg vs 47.2 MHA, 0.28 s vs 1.51 s)'
+  - MHA checkpoints convertible with 5% uptraining
+  costs:
+  - Needs uptraining
+  - Evaluated only on T5 encoder-decoder with ROUGE
+  - More groups cost more latency
+  pick_when: Default for decoder LLMs where KV-cache bandwidth dominates; G=8 is the common choice.
+  note_file: notes/gqa.md
+- slug: rwkv
+  mechanism: RWKV (Receptance Weighted Key Value)
+  family: recurrent-state
+  arxiv_id: '2305.13048'
+  title: 'RWKV: Reinventing RNNs for the Transformer Era'
+  first_author: Peng
+  authors_short: Bo Peng, Eric Alcaide, Quentin Anthony et al.
+  arxiv_v1_date: 2023-05-22
+  launch_date: 2023-05-22
+  date_source: arXiv API <published> (export.arxiv.org/api/query?id_list=2305.13048)
+  primary_url: https://arxiv.org/abs/2305.13048
+  pdf_cached: true
+  date_verified: true
+  date_note: No venue on the arXiv record or first page. launch_date kept at the arXiv date because the 2021 repo's early code was not inspected.
+  first_appearance_note: The BlinkDL/RWKV-LM repo was created 2021-08-08 (GitHub API; first commit 2021-08-09); early versions are not the paper's v4 architecture (only dates checked).
+  venue: null
+  in_course_minimum: false
+  problem_at_the_time: Transformers cost O(T^2) with a growing KV cache; classical RNNs were not parallelisable or scalable.
+  buys:
+  - Constant-size decode state, O(d) per layer
+  - Scaled to 14B parameters, following the usual scaling law (r^2 0.994)
+  - Competitive with Pythia/OPT/BLOOM at equal FLOPs
+  costs:
+  - Vector-valued state, weaker exact recall than matrix-state models
+  - LTI decay
+  - Custom CUDA kernel; trained at 1024 context
+  pick_when: Very small decode footprint recurrent baseline.
+  note_file: notes/rwkv.md
+  added_by_kb: true
+- slug: landmark-attention
+  mechanism: Landmark Attention
+  family: sparse
+  arxiv_id: '2305.16300'
+  title: 'Landmark Attention: Random-Access Infinite Context Length for Transformers'
+  first_author: Mohtashami
+  authors_short: Amirkeivan Mohtashami, Martin Jaggi
+  arxiv_v1_date: 2023-05-25
+  launch_date: 2023-05-25
+  date_source: arXiv API <published> (export.arxiv.org/api/query?id_list=2305.16300)
+  primary_url: https://arxiv.org/abs/2305.16300
+  pdf_cached: true
+  date_verified: true
+  date_note: Venue from the arXiv comment and PDF footer (NeurIPS 2023); PDF read is v2.
+  first_appearance_note: ''
+  venue: NeurIPS 2023
+  in_course_minimum: false
+  problem_at_the_time: Recurrence and external retrievers sacrifice attention's random access to individual past tokens; windows and sparse patterns limit reach.
+  buys:
+  - Retrieval of blocks through attention itself
+  - Roughly block-size-fold (50x) compute and memory cut at inference
+  - LLaMA 7B fine-tuned 15k steps retrieves a passkey past 32k tokens
+  costs:
+  - Needs landmark tokens in training/fine-tuning
+  - Approximate "stingy" position mapping for retrieved blocks
+  - Restricting retrieval flexibility costs 0.2-0.3 ppl
+  pick_when: Fine-tunable retrieval-style long context; precursor of top-k/block-sparse attention.
+  note_file: notes/landmark-attention.md
+- slug: nope-length-generalization
+  mechanism: 'NoPE: no positional encoding for length generalisation'
+  family: positional
+  arxiv_id: '2305.19466'
+  title: The Impact of Positional Encoding on Length Generalization in Transformers
+  first_author: Kazemnejad
+  authors_short: Amirhossein Kazemnejad, Inkit Padhi, Karthikeyan Natesan Ramamurthy et al.
+  arxiv_v1_date: 2023-05-31
+  launch_date: 2023-05-31
+  date_source: arXiv API <published> (export.arxiv.org/api/query?id_list=2305.19466)
+  primary_url: https://arxiv.org/abs/2305.19466
+  pdf_cached: true
+  date_verified: true
+  date_note: Venue from the arXiv comment ('Accepted at NeurIPS 2023').
+  first_appearance_note: Decoder-only models without position embeddings were noted earlier (Tsai et al. 2019; Haviv et al. 2022, as cited by the paper).
+  venue: NeurIPS 2023
+  in_course_minimum: false
+  problem_at_the_time: Which position scheme generalises to longer inputs on downstream tasks was unclear; perplexity may mislead.
+  buys:
+  - NoPE beats APE, RoPE, ALiBi and T5 bias on length generalisation (MRR 0.69 vs 0.22/0.33/0.50/0.55)
+  - No extra computation
+  - 'Theory: NoPE can represent absolute and relative PE'
+  costs:
+  - ~107M models on synthetic tasks, trained from scratch
+  - Does not help extend pretrained RoPE checkpoints
+  - Scratchpad results format-sensitive
+  pick_when: Baseline for length-generalisation studies; root of the drop-position-embedding line (DroPE).
+  note_file: notes/nope-length-generalization.md
+  added_by_kb: true
+- slug: h2o
+  mechanism: H2O (Heavy-Hitter Oracle KV eviction)
+  family: kv-cache
+  arxiv_id: '2306.14048'
+  title: 'H2O: Heavy-Hitter Oracle for Efficient Generative Inference of Large Language Models'
+  first_author: Zhang
+  authors_short: Zhenyu Zhang, Ying Sheng, Tianyi Zhou et al.
+  arxiv_v1_date: 2023-06-24
+  launch_date: 2023-06-24
+  date_source: arXiv API <published> (export.arxiv.org/api/query?id_list=2306.14048)
+  primary_url: https://arxiv.org/abs/2306.14048
+  pdf_cached: true
+  date_verified: true
+  date_note: 'No venue on the arXiv record or first page. arXiv API title renders as ''H$_2$O: ...''; normalised here.'
+  first_appearance_note: ''
+  venue: null
+  in_course_minimum: false
+  problem_at_the_time: The KV cache grows with sequence length and batch size and competes with weights for GPU memory.
+  buys:
+  - Up to 29x throughput vs DeepSpeed Zero-Inference/HF Accelerate and 3x vs FlexGen with 20% heavy hitters
+  - Attention sparsity above 95% exploited without training
+  - Submodular approximation guarantee
+  costs:
+  - Evicted tokens are lost
+  - Needs per-step attention scores (not exposed by fused kernels)
+  - Bias towards early tokens (cf. attention sinks)
+  pick_when: Memory-bound long generation where a lossy cache is acceptable.
+  note_file: notes/h2o.md
+  added_by_kb: true
+- slug: position-interpolation
+  mechanism: Position Interpolation (linear RoPE scaling)
+  family: positional
+  arxiv_id: '2306.15595'
+  title: Extending Context Window of Large Language Models via Positional Interpolation
+  first_author: Chen
+  authors_short: Shouyuan Chen, Sherman Wong, Liangjian Chen, Yuandong Tian
+  arxiv_v1_date: 2023-06-27
+  launch_date: 2023-06-27
+  date_source: arXiv API <published> (export.arxiv.org/api/query?id_list=2306.15595)
+  primary_url: https://arxiv.org/abs/2306.15595
+  pdf_cached: true
+  date_verified: true
+  date_note: launch_date kept at the arXiv date; the earlier kaiokendev date is not machine-verified.
+  first_appearance_note: kaiokendev's SuperHOT blog entry 'Extending Context to 8K' (changelog date 6/20/23, read through a page summariser) and a Reddit post (r/LocalLLaMA 14fgjqj, date not fetched) did
+    the same linear scaling of RoPE positions about a week earlier; the PI paper acknowledges the SuperHOT blog as concurrent work (p. 3).
+  venue: null
+  in_course_minimum: false
+  problem_at_the_time: LLaMA was stuck at 2048 tokens; RoPE models give perplexity above 1000 past the trained window and direct fine-tuning adapts very slowly.
+  buys:
+  - Extends 2048 to 32768 with about 1000 fine-tuning steps
+  - Interpolation bound about 600x tighter than extrapolation
+  - No architecture change
+  costs:
+  - Needs fine-tuning
+  - Squeezes all frequencies equally, losing high-frequency detail
+  - Slight short-context degradation (0.01-0.05 ppl)
+  pick_when: When a short fine-tune is affordable and simplicity matters; otherwise YaRN.
+  note_file: notes/position-interpolation.md
+- slug: ntk-aware-rope
+  mechanism: NTK-aware scaled RoPE (base change)
+  family: positional
+  arxiv_id: null
+  title: NTK-Aware Scaled RoPE allows LLaMA models to have extended (8k+) context size without any fine-tuning and minimal perplexity degradation.
+  first_author: bloc97
+  authors_short: bloc97 (Reddit user)
+  arxiv_v1_date: null
+  launch_date: 2023-06-29
+  date_source: Reddit post r/LocalLLaMA id 14lz7j5, created_utc 1688026889 (2023-06-29T08:21:29Z), read from an archive mirror of Reddit's API object (Arctic Shift); reddit.com blocks automated clients
+  primary_url: https://www.reddit.com/r/LocalLLaMA/comments/14lz7j5/ntkaware_scaled_rope_allows_llama_models_to_have/
+  pdf_cached: false
+  date_verified: true
+  date_note: 'Timestamp read from an archive mirror, not from reddit.com directly. Cross-checks: the post cites the PI paper (arXiv 2023-06-27) and HF transformers PR 24653 (opened 2023-07-04) links the
+    thread. Formal write-up: YaRN arXiv:2309.00071 App. A.2.'
+  first_appearance_note: First public appearance of the base-change idea. Code Llama later used it as 'adjusted base frequency' (base 1,000,000).
+  venue: null
+  in_course_minimum: true
+  problem_at_the_time: PI needed fine-tuning and squeezed all RoPE frequencies, hurting nearby-token resolution.
+  buys:
+  - Extends LLaMA to about 4k-8k+ context without fine-tuning (post claim)
+  - High frequencies kept, low frequencies stretched
+  - Three-line code change
+  costs:
+  - Some dimensions are extrapolated, so fine-tuning with it is worse than PI
+  - Nominal scale s must be set above the target ratio
+  - Evidence in the post is one 7B model on a gov_report subset
+  pick_when: Zero-shot 2-4x extension of a RoPE model; otherwise YaRN.
+  note_file: notes/ntk-aware-rope.md
+- slug: dynamic-ntk-rope
+  mechanism: Dynamic NTK scaling (dynamically scaled RoPE)
+  family: positional
+  arxiv_id: null
+  title: Dynamically Scaled RoPE further increases performance of long context LLaMA with zero fine-tuning
+  first_author: emozilla
+  authors_short: emozilla (Reddit user)
+  arxiv_v1_date: null
+  launch_date: 2023-07-04
+  date_source: Reddit post r/LocalLLaMA id 14mrgpr (URL from YaRN reference list); exact timestamp not obtained. Bounded between 2023-06-29 (thread id sorts after bloc97's 14lz7j5) and 2023-07-04 (HF transformers
+    PR 24653 cites it)
+  primary_url: https://www.reddit.com/r/LocalLLaMA/comments/14mrgpr/dynamically_scaled_rope_further_increases/
+  pdf_cached: false
+  date_verified: false
+  date_note: launch_date is the upper bound 2023-07-04, not the post date. Reddit blocked direct fetch and an archive lookup was declined by the environment's permission check, so the exact date is unconfirmed.
+  first_appearance_note: Introduced as a Reddit post; formalised in YaRN Sec. 3.4 as 'Dynamic Scaling' (s = max(1, l'/L)).
+  venue: null
+  in_course_minimum: false
+  problem_at_the_time: A fixed scale hurts quality below the trained length and breaks abruptly beyond the target.
+  buys:
+  - Zero fine-tuning
+  - Untouched model at short lengths, graceful degradation past the limit
+  - Combines with YaRN as Dynamic-YaRN
+  costs:
+  - Rotated-key caching makes older keys inconsistent when the base changes
+  - Only about 2x useful extension without fine-tuning
+  - No numeric table in the source post
+  pick_when: Inference-time stretch of an unmodified RoPE model with variable prompt lengths.
+  note_file: notes/dynamic-ntk-rope.md
+- slug: flashattention-2
+  mechanism: FlashAttention-2
+  family: kernel
+  arxiv_id: '2307.08691'
+  title: 'FlashAttention-2: Faster Attention with Better Parallelism and Work Partitioning'
+  first_author: Dao
+  authors_short: Tri Dao
+  arxiv_v1_date: 2023-07-17
+  launch_date: 2023-07-17
+  date_source: arXiv API <published> (export.arxiv.org/api/query?id_list=2307.08691)
+  primary_url: https://arxiv.org/abs/2307.08691
+  pdf_cached: true
+  date_verified: true
+  date_note: Venue not stated in the arXiv record or PDF first page.
+  first_appearance_note: ''
+  venue: null
+  in_course_minimum: false
+  problem_at_the_time: FlashAttention reached only 25-50% of A100 peak FLOPs/s because of poor work partitioning across thread blocks and warps.
+  buys:
+  - About 2x faster than FlashAttention; up to 230 TFLOPs/s (73% of peak) forward
+  - 225 TFLOPs/s (72% MFU) end-to-end GPT training
+  - Native MQA/GQA and causal-block skipping
+  costs:
+  - Still hand-tuned CUDA per head dimension
+  - No decode-time gain for a single query token
+  - A100-era design
+  pick_when: Training and prefill of exact attention on A100-class GPUs.
+  note_file: notes/flashattention-2.md
+- slug: retnet
+  mechanism: Retentive Network (retention)
+  family: recurrent-state
+  arxiv_id: '2307.08621'
+  title: 'Retentive Network: A Successor to Transformer for Large Language Models'
+  first_author: Sun
+  authors_short: Yutao Sun, Li Dong, Shaohan Huang et al.
+  arxiv_v1_date: 2023-07-17
+  launch_date: 2023-07-17
+  date_source: arXiv API <published> (export.arxiv.org/api/query?id_list=2307.08621)
+  primary_url: https://arxiv.org/abs/2307.08621
+  pdf_cached: true
+  date_verified: true
+  date_note: No venue on the arXiv record; PDF read is v4 (9 Aug 2023).
+  first_appearance_note: Retention's derivation matches xPos (Sun et al., 2022); torchscale (microsoft/torchscale, created 2022-11-17) hosts the code.
+  venue: null
+  in_course_minimum: false
+  problem_at_the_time: 'The "impossible triangle": training parallelism, good performance and O(1) inference were not available together.'
+  buys:
+  - Parallel, recurrent and chunkwise forms of one operator
+  - 8.4x faster decoding and 70% less memory at 7B/8k vs Transformer
+  - Zero-shot avg 69.51 vs 66.07 at 6.7B
+  costs:
+  - Fixed data-independent decay (no selective forgetting)
+  - Weak exact recall expected (not tested)
+  - Own Transformer baselines; 100B tokens only
+  pick_when: Recurrent-state layer with a simple recipe and constant decode cost.
+  note_file: notes/retnet.md
+- slug: llama2-gqa
+  mechanism: Llama 2 (GQA at 34B/70B, 4k context)
+  family: foundation
+  arxiv_id: '2307.09288'
+  title: 'Llama 2: Open Foundation and Fine-Tuned Chat Models'
+  first_author: Touvron
+  authors_short: Hugo Touvron, Louis Martin, Kevin Stone et al.
+  arxiv_v1_date: 2023-07-18
+  launch_date: 2023-07-18
+  date_source: arXiv API <published> (export.arxiv.org/api/query?id_list=2307.09288)
+  primary_url: https://arxiv.org/abs/2307.09288
+  pdf_cached: true
+  date_verified: true
+  date_note: Technical report; no venue. Release date equals the arXiv date as far as the API shows; the Meta announcement date was not checked.
+  first_appearance_note: ''
+  venue: null
+  in_course_minimum: false
+  problem_at_the_time: KV cache dominates serving cost for 30B+ models; MQA complicates 8-way tensor parallelism.
+  buys:
+  - GQA with 8 KV heads comparable to MHA in a 30B ablation
+  - Doubled context (4k)
+  - 'Higher batch sizes: MHA OOM at batch 128 with 2k context while MQA/GQA run'
+  costs:
+  - Ablation on a single 30B/150B-token setting
+  - Mixed per-task differences vs MHA (Table 18)
+  - GQA only in 34B/70B
+  pick_when: Evidence that GQA with 8 KV heads works at 34B-70B scale.
+  note_file: notes/llama2-gqa.md
+  added_by_kb: true
+- slug: code-llama-rope-base
+  mechanism: Code Llama long-context fine-tuning with RoPE base 1,000,000
+  family: foundation
+  arxiv_id: '2308.12950'
+  title: 'Code Llama: Open Foundation Models for Code'
+  first_author: Rozière
+  authors_short: Baptiste Roziere, Jonas Gehring, Fabian Gloeckle et al.
+  arxiv_v1_date: 2023-08-24
+  launch_date: 2023-08-24
+  date_source: arXiv API <published> (export.arxiv.org/api/query?id_list=2308.12950)
+  primary_url: https://arxiv.org/abs/2308.12950
+  pdf_cached: true
+  date_verified: true
+  date_note: Technical report; no venue.
+  first_appearance_note: ''
+  venue: null
+  in_course_minimum: false
+  problem_at_the_time: Code needs long context but Llama 2 supports 4,096 tokens.
+  buys:
+  - Stable behaviour to 100k tokens after 16k fine-tuning
+  - No code change beyond the base
+  - Reduces short-distance attention bias (paper p. 4)
+  costs:
+  - Needs a fine-tuning stage (10,000 steps)
+  - Small drops on coding benchmarks
+  - Instability in some configs (steps set per size)
+  pick_when: Fine-tune-time RoPE extension by resetting the base; no new architecture.
+  note_file: notes/code-llama-rope-base.md
+  added_by_kb: true
+- slug: yarn
+  mechanism: YaRN (Yet another RoPE extensioN)
+  family: positional
+  arxiv_id: '2309.00071'
+  title: 'YaRN: Efficient Context Window Extension of Large Language Models'
+  first_author: Peng
+  authors_short: Bowen Peng, Jeffrey Quesnelle, Honglu Fan, Enrico Shippole
+  arxiv_v1_date: 2023-08-31
+  launch_date: 2023-08-31
+  date_source: arXiv API <published> (export.arxiv.org/api/query?id_list=2309.00071)
+  primary_url: https://arxiv.org/abs/2309.00071
+  pdf_cached: true
+  date_verified: true
+  date_note: Venue not stated in the PDF text read (v3, 2026); left null. Main-text Eq. 9 writes PI as g(m)=s*m while App. A.1 Eq. 16 gives mL/L'; see ERRATA.
+  first_appearance_note: Builds on NTK-aware (Reddit 2023-06-29), Dynamic NTK (Reddit ~July 2023) and NTK-by-parts (GitHub PR jquesnelle/scaled-rope#1, opened 2023-07-07, merged 2023-07-09); the arXiv paper
+    formalises these earlier unpublished methods.
+  venue: null
+  in_course_minimum: true
+  problem_at_the_time: PI stalls near scale 8 and NTK-aware needs hand-picked bases and extrapolates; no principled per-frequency treatment.
+  buys:
+  - SOTA context extension with under 0.1% of pre-training data
+  - 400 steps for 4k x16; 128k Llama 2 with 600 steps total
+  - Zero inference overhead, FlashAttention-2 compatible
+  costs:
+  - Extra hyperparameters (alpha=1, beta=32, 0.1 ln s + 1) fitted on LLaMA
+  - MMLU drops at large scales (Llama 2 13B 55.8 to 51.9 at x32)
+  - Still needs fine-tuning for best results
+  pick_when: Default recipe to extend a RoPE model with a short fine-tune.
+  note_file: notes/yarn.md
+- slug: sliding-window-attention-mistral
+  mechanism: Sliding window attention (Mistral 7B) with rolling-buffer cache and GQA
+  family: sparse
+  arxiv_id: '2310.06825'
+  title: Mistral 7B
+  first_author: Jiang
+  authors_short: Albert Q. Jiang, Alexandre Sablayrolles, Arthur Mensch et al.
+  arxiv_v1_date: 2023-10-10
+  launch_date: 2023-09-27
+  date_source: mistral.ai/news/announcing-mistral-7b dated September 27, 2023 (fetched); mistralai/mistral-src repo created 2023-09-27T13:05:24Z (GitHub API); arXiv v1 2023-10-10
+  primary_url: https://arxiv.org/abs/2310.06825
+  pdf_cached: true
+  date_verified: true
+  date_note: Model released 13 days before the arXiv paper.
+  first_appearance_note: Sliding-window attention itself predates Mistral (Longformer 2020, Sparse Transformer 2019; the paper cites both as [6, 3]); Mistral is the large-LLM adoption.
+  venue: null
+  in_course_minimum: true
+  problem_at_the_time: Full attention costs O(T^2) and its KV cache grows with T, hurting latency and batch size for open 7B-13B models.
+  buys:
+  - 'Fixed decode cache (W=4096): 8x less cache memory at 32k'
+  - 2x speedup at 16k tokens with FlashAttention/xFormers changes
+  - Theoretical span ~131K via stacked layers; with GQA (8 KV heads)
+  costs:
+  - No direct access beyond the window; far retrieval relies on layer-wise propagation
+  - No SWA-vs-full ablation in the paper
+  - Needs sliding-mask kernel support
+  pick_when: Memory/throughput-bound serving with mostly local dependencies; pair with GQA.
+  note_file: notes/sliding-window-attention-mistral.md
+- slug: attention-sinks
+  mechanism: Attention sinks / StreamingLLM
+  family: kv-cache
+  arxiv_id: '2309.17453'
+  title: Efficient Streaming Language Models with Attention Sinks
+  first_author: Xiao
+  authors_short: Guangxuan Xiao, Yuandong Tian, Beidi Chen et al.
+  arxiv_v1_date: 2023-09-29
+  launch_date: 2023-09-29
+  date_source: arXiv API <published> (export.arxiv.org/api/query?id_list=2309.17453)
+  primary_url: https://arxiv.org/abs/2309.17453
+  pdf_cached: true
+  date_verified: true
+  date_note: Venue confirmed on the PDF header (Published as a conference paper at ICLR 2024) and the arXiv comment.
+  first_appearance_note: Softmax-off-by-one (Miller 2023) is cited as an alternative sink fix (p. 6). The streaming-llm repo was created 2023-09-29, the same day as arXiv v1.
+  venue: ICLR 2024
+  in_course_minimum: true
+  problem_at_the_time: Window attention collapses once the first tokens leave the cache; dense attention cannot stream because the cache and latency grow without bound.
+  buys:
+  - Stable ppl on 4M+ tokens without fine-tuning
+  - 'Constant cache: 4 sink tokens + rolling window'
+  - Up to 22.2x faster than sliding-window recomputation
+  costs:
+  - Does not extend the usable context; evicted facts are forgotten
+  - Needs 4 sinks unless pre-trained with a sink token
+  - Re-rotates cached keys every step
+  pick_when: Open-ended streaming chat under a fixed memory budget; not long-document QA.
+  note_file: notes/attention-sinks.md
+- slug: mamba
+  mechanism: Mamba (selective state space model)
+  family: recurrent-state
+  arxiv_id: '2312.00752'
+  title: 'Mamba: Linear-Time Sequence Modeling with Selective State Spaces'
+  first_author: Gu
+  authors_short: Albert Gu, Tri Dao
+  arxiv_v1_date: 2023-12-01
+  launch_date: 2023-12-01
+  date_source: arXiv API <published> (export.arxiv.org/api/query?id_list=2312.00752)
+  primary_url: https://arxiv.org/abs/2312.00752
+  pdf_cached: true
+  date_verified: true
+  date_note: No venue on the arXiv record or PDF first page; PDF read is v2 (31 May 2024). An earlier conference-submission appearance could not be checked (OpenReview API requires a challenge).
+  first_appearance_note: No earlier public appearance verified. The reference code repo state-spaces/mamba was created 2023-12-01 (GitHub API), same day as the arXiv v1.
+  venue: null
+  in_course_minimum: false
+  problem_at_the_time: Subquadratic models were LTI and failed at content-based selection, so they trailed attention on language.
+  buys:
+  - Linear-time training with a hardware-aware selective scan
+  - 5x higher inference throughput; constant-size state
+  - Mamba-2.8B avg 63.3 matches GPT-J-6B (63.0)
+  costs:
+  - No convolution mode; needs a custom fused kernel
+  - Finite state compresses context, weaker exact recall
+  - Evidence up to ~3B parameters and 300B tokens
+  pick_when: Constant-memory decoding with linear training cost; hybrids if recall matters.
+  note_file: notes/mamba.md
+- slug: gla
+  mechanism: Gated Linear Attention (GLA) and FlashLinearAttention
+  family: linear
+  arxiv_id: '2312.06635'
+  title: Gated Linear Attention Transformers with Hardware-Efficient Training
+  first_author: Yang
+  authors_short: Songlin Yang, Bailin Wang, Yikang Shen et al.
+  arxiv_v1_date: 2023-12-11
+  launch_date: 2023-12-11
+  date_source: arXiv API <published> (export.arxiv.org/api/query?id_list=2312.06635)
+  primary_url: https://arxiv.org/abs/2312.06635
+  pdf_cached: true
+  date_verified: true
+  date_note: Venue confirmed on the PDF first page (PMLR 235, 2024; v6 read).
+  first_appearance_note: ''
+  venue: ICML 2024
+  in_course_minimum: false
+  problem_at_the_time: Linear attention lagged softmax in quality and, unfused, ran slower than FlashAttention-2; existing decay variants used a single global decay.
+  buys:
+  - Data-dependent key-wise gate with hardware-efficient chunkwise training
+  - Competitive with Transformer++ at 340M/1.3B (avg 51.0 vs 50.9)
+  - Length generalisation from 2K to over 20K; better recall than RetNet/Mamba
+  costs:
+  - Behind Transformers on FDA/SWDE extraction
+  - No overwrite rule (delta rule)
+  - Evidence only at 340M and 1.3B
+  pick_when: Recurrent layer trainable with tensor-core matmuls; base for gated delta variants.
+  note_file: notes/gla.md
