@@ -1,9 +1,11 @@
 """ALiBi: attention with linear biases, a fixed distance penalty on every attention score.
 
-The problem it answered: models are trained at one sequence length but used at longer ones, and
-sinusoidal, learned and rotary positions all degrade a few tens of tokens past the training
-length. ALiBi removes position embeddings altogether. After the query-key dot product it
-subtracts a penalty proportional to the distance between the query and the key::
+The problem it answered: models are trained at one sequence length ``L`` but used at longer
+ones. The paper finds that sinusoidal positions cannot extrapolate past a few dozen tokens
+beyond ``L``, that learned positions have no way to encode a position past ``L`` at all, and
+that rotary positions improve on sinusoidal but still give unsatisfying results. ALiBi removes
+position embeddings altogether. After the query-key dot product it subtracts a penalty
+proportional to the distance between the query and the key::
 
     softmax(q_i K^T / sqrt(d) - m_h * [i - j for j <= i])
 
@@ -14,14 +16,17 @@ unchanged and holds no position state.
 
 The slopes for ``n`` heads (a power of two) are the geometric sequence that starts at
 ``2 ** (-8 / n)`` and uses the same number as its ratio; 8 heads give ``1/2, 1/4, ..., 1/256``.
-The paper only trains power-of-two head counts, so for any other ``n`` this module follows the
+The paper describes only the power-of-two case, so for any other ``n`` this module follows the
 authors' released ``get_slopes``: the slopes of the closest power of two below ``n``, then every
 second slope of the sequence for twice that many heads, until there are ``n``.
 
-The cost it introduced: a hard recency prior (a head cannot be told to prefer a far token), so
-tasks that need exact retrieval from far back suffer, and extrapolation helps only up to roughly
-twice the training length. The ``[H, T, T]`` bias also needs attention-kernel support to stay
-memory-efficient at long ``T``; this reference materialises it.
+The cost it introduced: a fixed recency prior (a head cannot be told to prefer a far token),
+which one can expect to hurt tasks that need exact retrieval from far back (the paper does not
+test this). Extrapolation is also not unbounded: the best results come at around twice the
+training length, although the paper reports that ALiBi "maintains strong performance" at
+10,000 tokens, and on WikiText-103 perplexity keeps improving until at least about three times
+``L``. The ``[H, T, T]`` bias also needs attention-kernel support to stay memory-efficient at
+long ``T``; this reference materialises it.
 
 Future keys are masked by the causal mask, not here; their bias is positive and is ignored.
 
