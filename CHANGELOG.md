@@ -64,5 +64,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`gla`: per-key-channel, input-dependent decay and a swish output gate), both with a
   constant-size float32 decode state, plus the shared causal depthwise `ShortConv` with its
   decode state.
+- DeltaNet (`deltanet`), Gated DeltaNet (`gated_deltanet`, scalar Mamba2-style decay per head)
+  and Kimi Delta Attention (`kda`, low-rank decay per key channel and sigmoid output gate):
+  delta-rule mixers with a short convolution on q, k and v and a constant-size decode state,
+  checked against independent per-token loops of the papers' recurrences.
 
 [Unreleased]: https://github.com/sourav-dhar/attention-variants-lab/commits/main
