@@ -11,6 +11,10 @@ jobs:
   release:
     name: Test, build and publish GitHub Release
     runs-on: ubuntu-latest
+    env:
+      # tiktoken downloads the GPT-2 BPE files on first use; the cache step below keeps them
+      # so the one tokenizer test hits the network at most once per cache key.
+      TIKTOKEN_CACHE_DIR: ${{ github.workspace }}/.tiktoken-cache
     steps:
       - uses: actions/checkout@v7
         with:
@@ -38,6 +42,11 @@ jobs:
           python-version: "3.12"
       - name: Install dependencies (CPU-only torch)
         run: uv sync --locked --all-groups --extra cpu
+      - name: Cache the GPT-2 BPE files (tiktoken)
+        uses: actions/cache@v6
+        with:
+          path: .tiktoken-cache
+          key: tiktoken-gpt2-v1
       - name: Run the test suite
         run: uv run --no-sync pytest
       - name: Build sdist and wheel
