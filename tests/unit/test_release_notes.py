@@ -69,6 +69,23 @@ def test_empty_section_raises() -> None:
 
 
 @pytest.mark.unit
+def test_undated_heading_keeps_first_body_line() -> None:
+    body = _load().extract_section("## [0.1.0]\n### Added\n- a\n", "v0.1.0")
+    assert body == "### Added\n- a"
+
+
+@pytest.mark.unit
+def test_undated_heading_with_single_line_body_is_accepted() -> None:
+    assert _load().extract_section("## [0.1.0]\n- only\n", "0.1.0") == "- only"
+
+
+@pytest.mark.unit
+def test_prerelease_heading_is_not_matched_by_release_version() -> None:
+    with pytest.raises(ValueError, match="no '## "):
+        _load().extract_section("## [0.1.0-rc1]\n- x\n", "0.1.0")
+
+
+@pytest.mark.unit
 def test_repository_changelog_has_unreleased_section() -> None:
     changelog = (SCRIPT.parents[1] / "CHANGELOG.md").read_text(encoding="utf-8")
     assert "## [Unreleased]" in changelog

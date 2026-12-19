@@ -17,13 +17,12 @@ from pathlib import Path
 def extract_section(changelog: str, version: str) -> str:
     """Return the body under ``## [version]`` up to the next ``## `` heading."""
     version = version.removeprefix("v")
-    heading = re.compile(rf"^## \[{re.escape(version)}\](?:\s|$)", re.MULTILINE)
+    heading = re.compile(rf"^## \[{re.escape(version)}\][^\n]*(?:\n|$)", re.MULTILINE)
     match = heading.search(changelog)
     if match is None:
         raise ValueError(f"no '## [{version}]' section found in changelog")
+    # The heading pattern already consumed the rest of the line (for example " - 2026-12-19").
     rest = changelog[match.end() :]
-    # Drop the remainder of the heading line (for example " - 2026-12-19").
-    rest = rest.split("\n", 1)[1] if "\n" in rest else ""
     next_heading = re.search(r"^## ", rest, re.MULTILINE)
     body = rest[: next_heading.start()] if next_heading else rest
     # Link reference definitions at the bottom belong to the file, not the section.
