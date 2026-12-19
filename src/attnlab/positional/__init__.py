@@ -1,10 +1,9 @@
-"""Positional schemes: learned, sinusoidal, RoPE, ALiBi, NTK, YaRN and DroPE.
+"""Positional schemes: NoPE, RoPE, sinusoidal, learned, ALiBi, T5 relative bias and Shaw.
 
 Schemes are kept separate from the attention modules so any pairing can be tested and
 compared in isolation.
 
-Importing this package imports every scheme module, which registers it; scheme modules are
-added to the list below as they land.
+Importing this package imports every scheme module, which registers it.
 """
 
 from attnlab.positional import (  # noqa: F401

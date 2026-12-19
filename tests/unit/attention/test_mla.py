@@ -19,7 +19,7 @@ from attnlab.attention.base import Mixer, MixerConfig
 from attnlab.attention.cache import LatentCache
 from attnlab.attention.mla import MLA
 from attnlab.attention.registry import build_mixer
-from attnlab.positional.base import PositionalScheme
+from attnlab.positional.registry import build_positional
 
 pytestmark = pytest.mark.unit
 
@@ -145,14 +145,11 @@ def test_mla_cache_is_smaller_than_mha(make_mixer: MakeMixer):
     assert mla.cache_bytes(100, torch.float32) < mha.cache_bytes(100, torch.float32)
 
 
-def test_mla_rejects_bias_schemes(tiny_mixer_cfg: MixerConfig):
-    class BiasStub(PositionalScheme):
-        name = "stub-bias"
-        kind = "bias"
-
-    stub = BiasStub(d_model=32, n_heads=4, head_dim=8, max_seq_len=64)
-    with pytest.raises(ValueError, match="stub-bias"):
-        build_mixer("mla", tiny_mixer_cfg, stub, 0)
+@pytest.mark.parametrize("scheme", ["alibi", "t5", "shaw"])
+def test_mla_rejects_bias_schemes(tiny_mixer_cfg: MixerConfig, scheme: str):
+    positional = build_positional(scheme, d_model=32, n_heads=4, head_dim=8, max_seq_len=64)
+    with pytest.raises(ValueError, match=f"MLA cannot use positional scheme '{scheme}'"):
+        build_mixer("mla", tiny_mixer_cfg, positional, 0)
 
 
 @pytest.mark.parametrize("kwargs", [{"rope_dim": 3}, {"rope_dim": 0}, {"kv_latent_dim": 0}])

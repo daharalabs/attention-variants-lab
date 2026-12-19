@@ -37,5 +37,11 @@ uv run python scripts/make_goldens.py <name>   # or --all
 
 and only in a commit that explains why the numbers moved.
 
+`unit/test_positional_contract.py` does the same for positional schemes: it is parametrised
+over the positional registry through `positional_name`, and checks shapes, causality,
+prefill-then-decode equivalence and bf16 for each scheme inside a small model. A scheme opts in
+by adding an entry to `POSITIONAL_TEST_KWARGS` in `_kwargs.py`;
+`test_every_positional_has_test_kwargs` fails until it does.
+
 The whole suite should stay under 3 minutes per Python version on CPU. CI prints the 15
 slowest tests (`--durations=15`).
