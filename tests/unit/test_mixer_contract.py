@@ -14,6 +14,7 @@ from collections.abc import Callable
 
 import pytest
 import torch
+from torch import nn
 
 from _kwargs import MIXER_TEST_KWARGS
 from attnlab.attention.base import Mixer, MixerConfig
@@ -132,6 +133,22 @@ def test_gradients_reach_every_parameter(make_mixer: MakeMixer, mixer_name: str)
     for name, p in mixer.named_parameters():
         assert p.grad is not None, f"{mixer_name}.{name} received no gradient"
         assert bool(torch.isfinite(p.grad).all()), f"{mixer_name}.{name} gradient not finite"
+
+
+def test_output_projection_is_a_linear_named_w_o(make_mixer: MakeMixer, mixer_name: str):
+    # The model scales W_o at init (residual-branch scaling), so every mixer must expose it.
+    assert isinstance(make_mixer(mixer_name).W_o, nn.Linear)
+
+
+def test_aux_loss_is_reset_every_forward(make_mixer: MakeMixer, mixer_name: str):
+    # A stale auxiliary loss from the previous step must never leak into the next one.
+    mixer = make_mixer(mixer_name)
+    x, positions = _inputs()
+    sentinel = torch.tensor(123.0)
+    mixer.aux_loss = sentinel
+    with torch.no_grad():
+        mixer(x, positions)
+    assert mixer.aux_loss is not sentinel
 
 
 def _stub_scheme(kind: str) -> PositionalScheme:
