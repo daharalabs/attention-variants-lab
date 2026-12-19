@@ -1,0 +1,563 @@
+# Era 3 (2024-2026) registry. Dates verified 2026-12-19 against the arXiv API (<published> = v1),
+# GitHub commit history, Hugging Face repo history and the vendor pages named in date_source.
+# launch_date = earliest public primary-source date found. arxiv_v1_date = arXiv API <published> (UTC date).
+# pdf_cached: true means a copy sits in knowledge_base/pdfs/ (gitignored). Notes cite PDF page numbers.
+
+- slug: griffin
+  mechanism: "Griffin (RG-LRU gated linear recurrence + local attention hybrid)"
+  family: hybrid
+  arxiv_id: "2402.19427"
+  title: "Griffin: Mixing Gated Linear Recurrences with Local Attention for Efficient Language Models"
+  first_author: De
+  authors_short: "De et al. (Google DeepMind)"
+  arxiv_v1_date: 2024-02-29
+  launch_date: 2024-02-29
+  date_source: "arXiv API <published>"
+  date_verified: true
+  date_note: ""
+  first_appearance_note: "Introduces the RG-LRU layer and the 2 recurrent : 1 local-attention block pattern."
+  venue: null
+  primary_url: https://arxiv.org/abs/2402.19427
+  pdf_cached: true
+  in_course_minimum: false
+  added_by_kb: true
+  problem_at_the_time: "Transformer KV caches grow with context while RNNs had been hard to train at scale and weak at recall."
+  buys: ["Constant recurrent state plus a window-bounded KV cache", "Hawk-3B beats reported Mamba-3B with half the tokens; Griffin-7B/14B match Llama-2 on ~7x fewer tokens"]
+  costs: ["Real-valued diagonal recurrence has no delta-rule overwrite", "1024-token local window limits exact recall beyond the window"]
+  pick_when: "You want a first recurrent + local-attention hybrid with a hard decode-memory bound."
+  note_file: notes/griffin.md
+
+- slug: mla
+  mechanism: "Multi-head Latent Attention"
+  family: kv-cache
+  arxiv_id: "2405.04434"
+  title: "DeepSeek-V2: A Strong, Economical, and Efficient Mixture-of-Experts Language Model"
+  first_author: DeepSeek-AI
+  authors_short: "DeepSeek-AI"
+  arxiv_v1_date: 2024-05-07
+  launch_date: 2024-05-06
+  date_source: "GitHub deepseek-ai/DeepSeek-V2 commit 2024-05-06T13:24Z adding deepseek-v2-tech-report.pdf; arXiv API <published> 2024-05-07"
+  date_verified: true
+  date_note: "The GitHub commit is titled 'chore: rebase commits', so its timestamp may be a rebase time rather than the first public moment; the HF repo was created 2024-04-22 (visibility then unknown). Use arXiv 2024-05-07 if a strictly arXiv-sourced date is wanted."
+  first_appearance_note: "MLA is introduced in this paper (Sec. 2.1)."
+  venue: null
+  primary_url: https://arxiv.org/abs/2405.04434
+  pdf_cached: true
+  in_course_minimum: true
+  problem_at_the_time: "KV cache of MHA bottlenecks decode batch size and context length, and MQA/GQA lose quality."
+  buys: ["KV cache of (d_c + d_h^R) per layer per token (576 elements for V2) versus 2 n_h d_h", "Quality above MHA in the authors' ablations (App. D.2)", "93.3% cache reduction and 5.76x throughput versus DeepSeek 67B (whole-model comparison)"]
+  costs: ["No training-FLOP saving; K/V are decompressed per head", "Decoupled RoPE and absorbed-weight inference need custom kernels", "Extra latent RMSNorms and projections"]
+  pick_when: "Decode is memory-bound at large batch/context and GQA quality loss is unacceptable."
+  note_file: notes/mla.md
+
+- slug: mamba2
+  mechanism: "Mamba-2 / Structured State Space Duality (SSD)"
+  family: recurrent-state
+  arxiv_id: "2405.21060"
+  title: "Transformers are SSMs: Generalized Models and Efficient Algorithms Through Structured State Space Duality"
+  first_author: Dao
+  authors_short: "Dao and Gu"
+  arxiv_v1_date: 2024-05-31
+  launch_date: 2024-05-31
+  date_source: "arXiv API <published>"
+  date_verified: true
+  date_note: ""
+  first_appearance_note: "Scalar-times-identity A_t and larger head dimension make the SSM computable with matmuls; shows its duality with masked attention."
+  venue: "ICML 2024"
+  primary_url: https://arxiv.org/abs/2405.21060
+  pdf_cached: true
+  in_course_minimum: false
+  added_by_kb: true
+  problem_at_the_time: "Mamba's selective scan could not use matmul units and SSM and attention theory were disconnected."
+  buys: ["2-8x faster than Mamba's scan; larger state sizes", "Constant decode state", "Crosses FlashAttention-2 at 2K and is 6x faster at 16K"]
+  costs: ["Scalar decay per head is less expressive than Mamba's diagonal", "Fixed-size state hurts exact recall"]
+  pick_when: "You need an efficient linear-state baseline or the decay half of Gated DeltaNet."
+  note_file: notes/mamba2.md
+
+- slug: deltanet
+  mechanism: "DeltaNet (delta rule, parallelised over sequence length)"
+  family: recurrent-state
+  arxiv_id: "2406.06484"
+  title: "Parallelizing Linear Transformers with the Delta Rule over Sequence Length"
+  first_author: Yang
+  authors_short: "Yang et al."
+  arxiv_v1_date: 2024-06-10
+  launch_date: 2024-06-10
+  date_source: "arXiv API <published>"
+  date_verified: true
+  date_note: "The delta rule for fast-weight memories predates this paper (Schlag et al. 2021, cited on p. 3); this paper's contribution is the WY/UT chunkwise parallel training algorithm."
+  first_appearance_note: "First hardware-efficient parallel training of DeltaNet; scales it to 1.3B/100B tokens and 3B/1T tokens."
+  venue: "NeurIPS 2024"
+  primary_url: https://arxiv.org/abs/2406.06484
+  pdf_cached: true
+  in_course_minimum: true
+  problem_at_the_time: "Additive linear attention cannot overwrite old associations, and the delta rule was strictly sequential to train."
+  buys: ["Targeted overwrite: remove old value, write new", "Constant decode state d_k x d_v per head", "Beats Mamba/GLA perplexity at 1.3B"]
+  costs: ["No forgetting gate (scalar beta only)", "d x d state limits recall-heavy tasks", "No exact token access"]
+  pick_when: "Long-context decode with constant memory and associative-recall needs, ideally inside a hybrid."
+  note_file: notes/deltanet.md
+
+- slug: ttt
+  mechanism: "Test-Time Training layers (TTT-Linear, TTT-MLP)"
+  family: recurrent-state
+  arxiv_id: "2407.04620"
+  title: "Learning to (Learn at Test Time): RNNs with Expressive Hidden States"
+  first_author: Sun
+  authors_short: "Sun et al."
+  arxiv_v1_date: 2024-07-05
+  launch_date: 2024-07-05
+  date_source: "arXiv API <published>"
+  date_verified: true
+  date_note: ""
+  first_appearance_note: "Hidden state is a small model updated by gradient descent on a self-supervised loss, even at test time."
+  venue: null
+  primary_url: https://arxiv.org/abs/2407.04620
+  pdf_cached: true
+  in_course_minimum: false
+  added_by_kb: true
+  problem_at_the_time: "RNN hidden states are too small to use long context well; Mamba stops improving past ~16K."
+  buys: ["Perplexity keeps improving with context (TTT-MLP)", "Constant decode state", "Linear training with a dual form"]
+  costs: ["TTT-MLP has memory-I/O challenges", "Inner-loop optimisation is complex to implement"]
+  pick_when: "You want a learnable-function memory instead of a fixed matrix, or as groundwork for Titans."
+  note_file: notes/ttt.md
+
+- slug: flashattention-3
+  mechanism: "FlashAttention-3 (Hopper asynchrony and FP8 kernel)"
+  family: kernel
+  arxiv_id: "2407.08608"
+  title: "FlashAttention-3: Fast and Accurate Attention with Asynchrony and Low-precision"
+  first_author: Shah
+  authors_short: "Shah et al."
+  arxiv_v1_date: 2024-07-11
+  launch_date: 2024-07-11
+  date_source: "arXiv API <published>"
+  date_verified: true
+  date_note: ""
+  first_appearance_note: "Warp-specialised producer/consumer pipeline, GEMM-softmax overlap, FP8 with incoherent processing."
+  venue: null
+  primary_url: https://arxiv.org/abs/2407.08608
+  pdf_cached: true
+  in_course_minimum: false
+  added_by_kb: true
+  problem_at_the_time: "FlashAttention-2 used only 35% of H100 peak throughput."
+  buys: ["1.5-2.0x over FlashAttention-2 (740 TFLOPs/s FP16, ~1.2 PFLOPs/s FP8)", "Exact attention, no model change", "2.6x lower FP8 error than baseline FP8 attention"]
+  costs: ["Hopper-specific", "Heavy CUTLASS/TMA engineering"]
+  pick_when: "Exact-attention training or prefill on H100; not relevant on Apple Silicon."
+  note_file: notes/flashattention-3.md
+
+- slug: differential-transformer
+  mechanism: "Differential attention"
+  family: exact-softmax
+  arxiv_id: "2410.05258"
+  title: "Differential Transformer"
+  first_author: Ye
+  authors_short: "Ye et al. (Microsoft Research, Tsinghua)"
+  arxiv_v1_date: 2024-10-07
+  launch_date: 2024-10-07
+  date_source: "arXiv API <published>"
+  date_verified: true
+  date_note: ""
+  first_appearance_note: "Subtracts two softmax attention maps with a learned lambda to cancel attention noise."
+  venue: "ICLR 2025 (oral)"
+  primary_url: https://arxiv.org/abs/2410.05258
+  pdf_cached: true
+  in_course_minimum: false
+  problem_at_the_time: "Softmax assigns weight to irrelevant context (attention noise), hurting retrieval and causing hallucination."
+  buys: ["Sparser attention to the answer span (0.27-0.40 vs 0.03-0.09)", "Matches a Transformer with ~65% of parameters or tokens", "Better multi-needle retrieval"]
+  costs: ["Two softmax maps per head", "No KV-cache saving", "Delicate lambda parameterisation and per-head GroupNorm needed"]
+  pick_when: "Retrieval in noisy long context matters more than throughput."
+  note_file: notes/differential-transformer.md
+
+- slug: gated-deltanet
+  mechanism: "Gated DeltaNet"
+  family: recurrent-state
+  arxiv_id: "2412.06464"
+  title: "Gated Delta Networks: Improving Mamba2 with Delta Rule"
+  first_author: Yang
+  authors_short: "Yang, Kautz, Hatamizadeh (NVIDIA, MIT)"
+  arxiv_v1_date: 2024-12-09
+  launch_date: 2024-12-09
+  date_source: "arXiv API <published>"
+  date_verified: true
+  date_note: ""
+  first_appearance_note: "Combines Mamba2-style scalar decay alpha_t with the DeltaNet write, S_t = S_{t-1} alpha_t (I - beta_t k_t k_t^T) + beta_t v_t k_t^T."
+  venue: "ICLR 2025"
+  primary_url: https://arxiv.org/abs/2412.06464
+  pdf_cached: true
+  in_course_minimum: true
+  problem_at_the_time: "Mamba2 forgets fast but cannot overwrite precisely; DeltaNet overwrites precisely but cannot clear memory quickly."
+  buys: ["Best recurrent baseline at 1.3B/100B tokens (avg 55.32 vs Mamba2 54.89)", "Hardware-efficient chunkwise training", "Hybrid variants (H1, H2) beat Samba"]
+  costs: ["Fixed-size state, weaker exact retrieval than softmax", "More kernel complexity than Mamba2"]
+  pick_when: "As the linear layer in a 3:1 hybrid (Qwen3-Next, LightningLM)."
+  note_file: notes/gated-deltanet.md
+
+- slug: titans
+  mechanism: "Titans (neural long-term memory with surprise and forgetting)"
+  family: recurrent-state
+  arxiv_id: "2501.00663"
+  title: "Titans: Learning to Memorize at Test Time"
+  first_author: Behrouz
+  authors_short: "Behrouz, Zhong, Mirrokni (Google Research)"
+  arxiv_v1_date: 2024-12-31
+  launch_date: 2024-12-31
+  date_source: "arXiv API <published> 2024-12-31T22:32:03Z"
+  date_verified: true
+  date_note: "The arXiv ID is 2501.00663 but v1 was submitted on 2024-12-31 (UTC), so this is a December 2024 paper; sorting by arXiv ID would misplace it into 2025."
+  first_appearance_note: "Neural memory updated online with momentum-based surprise and a decay gate; MAC/MAG/MAL attention wiring."
+  venue: null
+  primary_url: https://arxiv.org/abs/2501.00663
+  pdf_cached: true
+  in_course_minimum: false
+  problem_at_the_time: "Attention has short accurate memory; linear recurrent states saturate on very long inputs."
+  buys: ["Scales beyond 2M tokens in needle tasks (authors' claim)", "Constant-size state", "760M: MAC 52.51 avg vs Gated DeltaNet-H2 51.49"]
+  costs: ["Inner-loop optimisation inside forward pass is hard to kernelise", "Only 170M-760M scale tested"]
+  pick_when: "Extreme-length streaming where a learned writable memory beats a KV cache and research-code maturity is acceptable."
+  note_file: notes/titans.md
+
+- slug: minimax-01-lightning
+  mechanism: "Lightning attention hybrid (7 linear : 1 softmax) at 456B MoE scale"
+  family: hybrid
+  arxiv_id: "2501.08313"
+  title: "MiniMax-01: Scaling Foundation Models with Lightning Attention"
+  first_author: MiniMax
+  authors_short: "MiniMax (alphabetical, 90 authors)"
+  arxiv_v1_date: 2025-01-14
+  launch_date: 2025-01-14
+  date_source: "GitHub MiniMax-AI/MiniMax-01 initial commit with MiniMax-01.pdf 2025-01-14T15:45Z; arXiv API <published> 2025-01-14"
+  date_verified: true
+  date_note: "HF repo MiniMaxAI/MiniMax-Text-01 was created 2025-01-12; visibility at creation not shown."
+  first_appearance_note: "Lightning attention (Qin et al. 2024) scaled to a production hybrid with one softmax layer per 7 linear layers."
+  venue: null
+  primary_url: https://arxiv.org/abs/2501.08313
+  pdf_cached: true
+  in_course_minimum: false
+  problem_at_the_time: "Softmax is quadratic and pure linear attention fails retrieval; no open LLM had adopted linear attention at scale."
+  buys: ["1M training context, 4M inference context", "Constant state for 70 of 80 layers; KV cache only for 10", "Hybrid-lightning NIAH 95.7 vs hybrid-cosformer2 43.6 at 1B"]
+  costs: ["Pure lightning fails retrieval so softmax layers are mandatory", "IO-aware custom kernels", "7:1 ratio is empirical"]
+  pick_when: "Million-token serving with kernel-engineering capacity."
+  note_file: notes/minimax-01-lightning.md
+
+- slug: nsa
+  mechanism: "Native Sparse Attention (compression + selection + sliding window, trained natively)"
+  family: sparse
+  arxiv_id: "2502.11089"
+  title: "Native Sparse Attention: Hardware-Aligned and Natively Trainable Sparse Attention"
+  first_author: Yuan
+  authors_short: "Yuan et al. (DeepSeek-AI, Peking University, UW)"
+  arxiv_v1_date: 2025-02-16
+  launch_date: 2025-02-16
+  date_source: "arXiv API <published>"
+  date_verified: true
+  date_note: ""
+  first_appearance_note: "Three-branch sparse attention with learned gates, block-aligned selection and a Triton kernel, trained from scratch."
+  venue: "ACL 2025 (Best Paper)"
+  primary_url: https://arxiv.org/abs/2502.11089
+  pdf_cached: true
+  in_course_minimum: false
+  problem_at_the_time: "Sparse attention methods sped up inference only, used non-contiguous reads and were not trained sparse."
+  buys: ["Up to 9.0x forward / 6.0x backward at 64K; 11.6x decode memory-access reduction", "Matches or beats full attention at 27B-A3B / 260B tokens", "Trainable sparsity"]
+  costs: ["Three branches, compression MLP and custom kernel", "KV cache still stored in full", "One model scale tested"]
+  pick_when: "Training from scratch for 32K-128K+ context with both training and decode speed needs."
+  note_file: notes/nsa.md
+
+- slug: moba
+  mechanism: "Mixture of Block Attention"
+  family: sparse
+  arxiv_id: "2502.13189"
+  title: "MoBA: Mixture of Block Attention for Long-Context LLMs"
+  first_author: Lu
+  authors_short: "Lu et al. (Moonshot AI)"
+  arxiv_v1_date: 2025-02-18
+  launch_date: 2025-02-18
+  date_source: "arXiv API <published>; GitHub MoonshotAI/MoBA initial commit 2025-02-18T10:36Z"
+  date_verified: true
+  date_note: "The GitHub repo object was created 2025-02-17T13:27Z, before the first commit; no public content is dated earlier than 2025-02-18."
+  first_appearance_note: "MoE-style top-k routing over key blocks scored by mean-pooled keys; parameter-free switch with full attention."
+  venue: null
+  primary_url: https://arxiv.org/abs/2502.13189
+  pdf_cached: true
+  in_course_minimum: false
+  problem_at_the_time: "Sparse patterns were either rigid (window, sinks) or required hard-to-train selectors."
+  buys: ["Same parameters as full attention; easy hybrid with full layers", "6.5x faster prefill at 1M, 16x lower attention time at 10M", "Llama-8B-1M MoBA ~ full on RULER (0.7818 vs 0.7849)"]
+  costs: ["No KV-cache saving", "Mean-pooled-key gate is coarse", "Last layers must stay full attention for SFT"]
+  pick_when: "Converting an existing full-attention model to sparse long context with minimal change."
+  note_file: notes/moba.md
+
+- slug: gated-attention
+  mechanism: "Gated attention (head-specific sigmoid gate after SDPA)"
+  family: exact-softmax
+  arxiv_id: "2505.06708"
+  title: "Gated Attention for Large Language Models: Non-linearity, Sparsity, and Attention-Sink-Free"
+  first_author: Qiu
+  authors_short: "Qiu et al. (Qwen Team)"
+  arxiv_v1_date: 2025-05-10
+  launch_date: 2025-05-10
+  date_source: "arXiv API <published>"
+  date_verified: true
+  date_note: ""
+  first_appearance_note: "Systematic study of 30 gating variants; element-wise sigmoid gate at the SDPA output (G1) wins."
+  venue: "NeurIPS 2025 (Oral; Best Paper Award per the NeurIPS page and authors' repo)"
+  primary_url: https://arxiv.org/abs/2505.06708
+  pdf_cached: true
+  in_course_minimum: false
+  problem_at_the_time: "Gates were common in recurrent models but unstudied in softmax attention, which also suffers attention sinks (46.7% of mass on token 0)."
+  buys: ["PPL 6.026 -> 5.761 and MMLU +2.0 on 15B MoE", "First-token attention 0.467 -> 0.048; fewer loss spikes", "More robust YaRN extension to 128K"]
+  costs: ["Extra projection and parameters", "Evidence from the authors' own ablation grid"]
+  pick_when: "Cheap default for any softmax attention layer, especially for stability and long-context extension."
+  note_file: notes/gated-attention.md
+
+- slug: gemma3
+  mechanism: "Gemma 3 local/global attention (5:1, 1024 window)"
+  family: hybrid
+  arxiv_id: "2503.19786"
+  title: "Gemma 3 Technical Report"
+  first_author: Gemma Team
+  authors_short: "Gemma Team (Google DeepMind)"
+  arxiv_v1_date: 2025-03-25
+  launch_date: 2025-03-12
+  date_source: "Google blog 'Introducing Gemma 3' dated Mar 12, 2025; arXiv API <published> 2025-03-25"
+  date_verified: true
+  date_note: "HF google/gemma-3-27b-it was created 2025-03-01; visibility then not shown. The technical report appeared on arXiv 13 days after launch."
+  first_appearance_note: "Raises local:global from Gemma 2's 1:1 to 5:1 and cuts the local span from 4096 to 1024."
+  venue: null
+  primary_url: https://arxiv.org/abs/2503.19786
+  pdf_cached: true
+  in_course_minimum: false
+  added_by_kb: true
+  problem_at_the_time: "KV cache memory explodes with long context; Gemma 2's 1:1 local/global with 4096 window was too costly for 128K."
+  buys: ["KV-cache overhead under 15% instead of 60% for all-global at 32K (per the report)", "Little perplexity cost", "128K context"]
+  costs: ["Global layers still quadratic", "Quality degrades beyond 128K", "Short local window cannot retrieve far tokens"]
+  pick_when: "Simple kernel-friendly hybrid with no recurrent state or learned selector."
+  note_file: notes/gemma3.md
+
+- slug: rwkv7
+  mechanism: "RWKV-7 \"Goose\" generalised delta rule"
+  family: recurrent-state
+  arxiv_id: "2503.14456"
+  title: "RWKV-7 \"Goose\" with Expressive Dynamic State Evolution"
+  first_author: Peng
+  authors_short: "Peng et al."
+  arxiv_v1_date: 2025-03-18
+  launch_date: 2025-03-18
+  date_source: "arXiv API <published>"
+  date_verified: true
+  date_note: ""
+  first_appearance_note: "Vector-valued decay and in-context learning rate with a relaxed value-replacement rule."
+  venue: null
+  primary_url: https://arxiv.org/abs/2503.14456
+  pdf_cached: true
+  in_course_minimum: false
+  added_by_kb: true
+  problem_at_the_time: "Linear RNN layers use scalar or restricted decay and learning rate, limiting state tracking."
+  buys: ["State tracking and all regular languages (authors' claim)", "2.9B model new 3B SoTA on multilingual tasks", "Constant decode state"]
+  costs: ["Intricate kernels", "Results are the authors' own; custom 3.1T-token corpus"]
+  pick_when: "You want the most expressive delta-rule recurrent layer and can afford non-standard kernels."
+  note_file: notes/rwkv7.md
+
+- slug: gpt-oss
+  mechanism: "Alternating banded-window / dense attention with learned softmax-denominator bias (attention sink)"
+  family: sparse
+  arxiv_id: "2508.10925"
+  title: "gpt-oss-120b & gpt-oss-20b Model Card"
+  first_author: OpenAI
+  authors_short: "OpenAI"
+  arxiv_v1_date: 2025-08-08
+  launch_date: 2025-08-05
+  date_source: "OpenAI 'Introducing gpt-oss' page dated August 5, 2025; arXiv API <published> 2025-08-08"
+  date_verified: true
+  date_note: "arXiv v1 is three days after the release. HF repos openai/gpt-oss-120b and -20b were created 2025-08-04T22:33Z (UTC), the evening before."
+  first_appearance_note: "Banded window (bandwidth 128) alternating with dense layers, GQA 64/8, YaRN to 131,072, and a learned per-head bias in the softmax denominator."
+  venue: null
+  primary_url: https://arxiv.org/abs/2508.10925
+  pdf_cached: true
+  in_course_minimum: true
+  problem_at_the_time: "Open reasoning models must run on one GPU; full attention everywhere is costly and softmax forces every head to attend somewhere."
+  buys: ["Half the layers have a window-bounded cache", "Learned sink bias lets heads attend to nothing", "Long context via YaRN on dense layers"]
+  costs: ["Dense layers still grow linearly in cache", "Card publishes no ablations for window, ratio or bias"]
+  pick_when: "Simple kernel-friendly long-context compromise with an explicit learnable sink."
+  note_file: notes/gpt-oss.md
+
+- slug: qwen3-next
+  mechanism: "Qwen3-Next hybrid (3 Gated DeltaNet : 1 gated attention) with ultra-sparse MoE"
+  family: hybrid
+  arxiv_id: null
+  title: "Qwen3-Next: Towards Ultimate Training & Inference Efficiency"
+  first_author: Qwen Team
+  authors_short: "Qwen Team"
+  arxiv_v1_date: null
+  launch_date: 2025-09-11
+  date_source: "Qwen blog page dated 2025/09/11 (https://qwen.ai/blog?id=4074cca80393150c248e508aa62983f9cb7d27cd)"
+  date_verified: true
+  date_note: "HF repos Qwen/Qwen3-Next-80B-A3B-Instruct and -Thinking were created 2025-09-09T15:40Z (initial commit); public visibility on that date is not shown, so the blog date is used. No arXiv paper exists for this architecture."
+  first_appearance_note: "First open model to ship the 3:1 Gated DeltaNet + gated softmax attention layout at 80B scale."
+  venue: null
+  primary_url: https://qwen.ai/blog?id=4074cca80393150c248e508aa62983f9cb7d27cd
+  pdf_cached: false
+  in_course_minimum: false
+  problem_at_the_time: "Linear attention is fast but weak at recall; standard attention is expensive at long context and large parameter counts."
+  buys: ["Prefill ~7x (4K) to >10x (32K+) and decode ~4x to >10x versus Qwen3-32B", "Trained with <80% of Qwen3-30A-3B GPU hours", "RULER beats Qwen3-235B-A22B-Instruct-2507 within 256K"]
+  costs: ["Two kernel stacks", "25% of layers keep a KV cache", "No ablation tables published in the blog"]
+  pick_when: "Production-style long-context MoE serving with 3 linear layers per softmax layer."
+  note_file: notes/qwen3-next.md
+
+- slug: dsa
+  mechanism: "DeepSeek Sparse Attention with lightning indexer"
+  family: sparse
+  arxiv_id: null
+  title: "DeepSeek-V3.2-Exp: Boosting Long-Context Efficiency with DeepSeek Sparse Attention"
+  first_author: DeepSeek-AI
+  authors_short: "DeepSeek-AI"
+  arxiv_v1_date: null
+  launch_date: 2025-09-29
+  date_source: "GitHub deepseek-ai/DeepSeek-V3.2-Exp commit 2025-09-29T08:38Z adding DeepSeek_V3_2.pdf; DeepSeek API news 'DeepSeek-V3.2-Exp Release 2025/09/29'"
+  date_verified: true
+  date_note: "Same mechanism is published on arXiv as 'DeepSeek-V3.2: Pushing the Frontier of Open Large Language Models', arXiv:2512.02556, v1 2025-12-02 (also_published_as). The GitHub report is the earlier primary source."
+  also_published_as: "arXiv:2512.02556 (2025-12-02)"
+  first_appearance_note: "Lightning indexer plus fine-grained top-k token selection, retrofitted by continued training on MLA (MQA mode)."
+  venue: null
+  primary_url: https://github.com/deepseek-ai/DeepSeek-V3.2-Exp/blob/main/DeepSeek_V3_2.pdf
+  pdf_cached: true
+  in_course_minimum: true
+  problem_at_the_time: "Core attention remains O(L^2) even with MLA's small cache."
+  buys: ["O(L k) core attention with top-k = 2048", "Parity with V3.1-Terminus (MMLU-Pro 85.0 both)", "API price cut by over 50% at launch"]
+  costs: ["Continued-training pipeline and custom kernels", "Auxiliary indexer is still O(L^2)", "No cache-size reduction"]
+  pick_when: "Retrofitting sparsity onto a strong 128K MLA/MQA model."
+  note_file: notes/dsa.md
+
+- slug: kimi-linear
+  mechanism: "Kimi Delta Attention (channel-wise gated delta rule) in a 3:1 hybrid with NoPE MLA"
+  family: hybrid
+  arxiv_id: "2510.26692"
+  title: "Kimi Linear: An Expressive, Efficient Attention Architecture"
+  first_author: Kimi Team
+  authors_short: "Kimi Team (Moonshot AI)"
+  arxiv_v1_date: 2025-10-30
+  launch_date: 2025-10-30
+  date_source: "GitHub MoonshotAI/Kimi-Linear tech_report.pdf commit 2025-10-30T12:01Z; arXiv API <published> 2025-10-30"
+  date_verified: true
+  date_note: ""
+  first_appearance_note: "Replaces Gated DeltaNet's scalar decay by a per-channel decay; no position encoding on the global MLA layers."
+  venue: null
+  primary_url: https://arxiv.org/abs/2510.26692
+  pdf_cached: true
+  in_course_minimum: false
+  problem_at_the_time: "GDN's scalar decay is a coarse forget gate; general DPLR is expensive."
+  buys: ["Up to 75% lower KV cache and ~6x decode throughput at 1M", "MMLU-Pro 51.0 and RULER-128K 84.3 at 1.4T tokens (beats MLA and GDN-H)", "~100% faster kernel than DPLR"]
+  costs: ["Custom kernels", "75% of layers have fixed-size state", "NoPE global layers put all positional work on KDA"]
+  pick_when: "Qwen3-Next style hybrid with a stronger recurrent layer and ready vLLM kernels."
+  note_file: notes/kimi-linear.md
+
+- slug: drope
+  mechanism: "DroPE (drop positional embeddings after pretraining, then recalibrate)"
+  family: positional
+  arxiv_id: "2512.12167"
+  title: "Extending the Context of Pretrained LLMs by Dropping Their Positional Embeddings"
+  first_author: Gelberg
+  authors_short: "Gelberg, Eguchi, Akiba, Cetin (Sakana AI)"
+  arxiv_v1_date: 2025-12-13
+  launch_date: 2025-12-13
+  date_source: "arXiv API <published> 2025-12-13T04:23:47Z"
+  date_verified: true
+  date_note: "The PDF header shows 2025-12-16; the arXiv v1 published date is 2025-12-13. The candidate ID 2512.12167 is correct."
+  first_appearance_note: "Remove RoPE from all layers of a pretrained model and recalibrate briefly at the original context length."
+  venue: null
+  primary_url: https://arxiv.org/abs/2512.12167
+  pdf_cached: true
+  in_course_minimum: true
+  problem_at_the_time: "RoPE scaling (PI, NTK, YaRN) still needs long-context finetuning and fails zero-shot beyond training length."
+  buys: ["Zero-shot extension without long-context finetuning", "Recovers >95% of performance in <5B tokens (0.8% of SmolLM budget)", "Table 2 SmolLM LongBench avg 30.52 vs YaRN 19.94"]
+  costs: ["Still quadratic attention", "Needs recalibration (loss spike) and a tuned softmax temperature", "Validated on dense RoPE transformers up to 7B"]
+  pick_when: "Pretrain short and want long-context behaviour later, or have a RoPE checkpoint and a small recalibration budget."
+  note_file: notes/drope.md
+
+- slug: mimo-v2-flash
+  mechanism: "MiMo-V2-Flash hybrid SWA (128 window, 5:1) with learnable attention-sink bias"
+  family: hybrid
+  arxiv_id: "2601.02780"
+  title: "MiMo-V2-Flash Technical Report"
+  first_author: Xiaomi LLM-Core Team
+  authors_short: "Xiaomi LLM-Core Team"
+  arxiv_v1_date: 2026-01-06
+  launch_date: 2025-12-16
+  date_source: "GitHub XiaomiMiMo/MiMo-V2-Flash commit 'Release MiMo-V2-Flash' 2025-12-16T16:07Z adding paper.pdf; HF repo created 2025-12-16T08:47Z; arXiv API <published> 2026-01-06"
+  date_verified: true
+  date_note: "The release (weights and report PDF) predates the arXiv posting by three weeks; the arXiv ID 2601.* would otherwise suggest January 2026."
+  first_appearance_note: "Pushes the sliding window to 128 tokens with a 5:1 SWA:GA ratio and shows the sink bias is what makes it work."
+  venue: null
+  primary_url: https://arxiv.org/abs/2601.02780
+  pdf_cached: true
+  in_course_minimum: false
+  problem_at_the_time: "Aggressive windows and high SWA:GA ratios were reported to hurt quality and long-context ability."
+  buys: ["~6x lower KV-cache and attention compute", "Hybrid SWA(128)+sink beats all-global on 32B ablation (avg 46.3 vs 42.4 on reasoning)", "Window 128 beats window 512 after extension"]
+  costs: ["Without sink bias it loses 2-3 points", "Window 512 collapses after extension (NoLiMa 38.5)", "5:1 ratio not ablated alone"]
+  pick_when: "Serving cost dominates and you can verify long-context retrieval after extension."
+  note_file: notes/mimo-v2-flash.md
+
+- slug: deepseek-v4-csa
+  mechanism: "Compressed Sparse Attention (CSA) interleaved with Heavily Compressed Attention (HCA)"
+  family: sparse
+  arxiv_id: "2606.19348"
+  title: "DeepSeek-V4: Towards Highly Efficient Million-Token Context Intelligence"
+  first_author: DeepSeek-AI
+  authors_short: "DeepSeek-AI"
+  arxiv_v1_date: 2026-04-26
+  launch_date: 2026-04-24
+  date_source: "HF deepseek-ai/DeepSeek-V4-Flash 'Release DeepSeek-V4' commit 2026-04-24T02:24Z; DeepSeek API news 'DeepSeek-V4 Preview Release 2026/04/24'; arXiv API <published> 2026-04-26T14:49:33Z"
+  date_verified: true
+  date_note: "ANOMALY: arXiv ID 2606.19348 has a June-2026 prefix but arXiv's own page and API give v1 submitted 26 Apr 2026. The HF model card links the same ID. Cite by title and date, not by ID prefix. HF initial commit 2026-04-22 (visibility not shown)."
+  first_appearance_note: "Compresses KV of every m=4 tokens (overlapping), applies DSA top-k with a lightning indexer, adds a sliding window, shared-KV MQA, grouped output projection; HCA uses m'=128 without selection."
+  venue: null
+  primary_url: https://arxiv.org/abs/2606.19348
+  pdf_cached: true
+  in_course_minimum: true
+  problem_at_the_time: "At million-token context both KV storage per token and the indexer's O(n) scoring dominate cost."
+  buys: ["V4-Pro: 27% of V3.2 single-token FLOPs and 10% of KV cache at 1M; V4-Flash: 10% and 7%", "KV cache ~2% of a BF16 GQA8 baseline at 1M", "Smaller top-k (512 Flash / 1024 Pro vs 2048)"]
+  costs: ["Many moving parts (compressor, indexer, window, sinks, grouped projection, custom cache layout)", "Compression loses token-level detail", "Evidence is DeepSeek's own large runs"]
+  pick_when: "Serving 128K-1M contexts at scale with kernel-engineering capacity."
+  note_file: notes/deepseek-v4-csa.md
+
+- slug: lightninglm-v4
+  mechanism: "LightningLM DDDGDDDG schedule (DeltaNet D-layers, variance-adaptive top-k sparse G-layers) with Memory Stream"
+  family: hybrid
+  arxiv_id: "2606.07404"
+  title: "Reversible Foundations: Training a 120B Sparse MoE through State-Preserving Scaling"
+  first_author: Shravan
+  authors_short: "Shravan (The School of AI)"
+  arxiv_v1_date: 2026-06-05
+  launch_date: 2026-06-05
+  date_source: "arXiv API <published> 2026-06-05T15:48:42Z"
+  date_verified: true
+  date_note: "Course-internal model (called 'LightningLM V4' in session-08 lesson.md sections 9, 13, 14) with a public arXiv report that calls it LightningLM 0.1V. HF weights repos theschoolofai/LightningLM-0.1V-* were created 2026-05-25 (visibility then not shown). The PDF itself is dated June 8, 2026, three days after the arXiv date."
+  first_appearance_note: "Interleaves gated linear attention and learnable top-k sparse attention 6:2 per 8 layers and carries a one-vector Memory Stream across chunks."
+  venue: null
+  primary_url: https://arxiv.org/abs/2606.07404
+  pdf_cached: true
+  in_course_minimum: false
+  problem_at_the_time: "Training a 100B+ sparse MoE on one 8-GPU node needs constant activation memory and cheap long-context state."
+  buys: ["120B MoE (118.67B stored, 5.93B active) trained on one node", "Constant D-layer state plus O(1) cross-chunk Memory Stream", "Adaptive top-k budget 32-256"]
+  costs: ["Systems report, not a benchmark paper", "D:G ratio is a design choice, not a proven optimum", "DroPE long-context reach is theoretical, not measured (p. 17)"]
+  pick_when: "Small-scale reference for an interleaved linear/sparse hybrid with a trivial cross-chunk state."
+  note_file: notes/lightninglm-v4.md
+
+- slug: depth-delusion
+  mechanism: "Architecture-conditioned scaling law with critical depth (depth vs width)"
+  family: foundation
+  arxiv_id: "2601.20994"
+  title: "The Depth Delusion: Why Transformers Should Be Wider, Not Deeper"
+  first_author: Fahim
+  authors_short: "Fahim and Karim (University of Rajshahi)"
+  arxiv_v1_date: 2026-01-28
+  launch_date: 2026-01-28
+  date_source: "arXiv API <published> 2026-01-28T19:45:48Z"
+  date_verified: true
+  date_note: "Not an attention mechanism; included because the repo replicates it. PDF header reads 'Preprint. January 30, 2026'."
+  first_appearance_note: "Proposes D_crit proportional to W^0.44 (practical fit D_crit ~ 2.43 ln W) beyond which extra layers raise loss."
+  venue: null
+  primary_url: https://arxiv.org/abs/2601.20994
+  pdf_cached: true
+  in_course_minimum: false
+  problem_at_the_time: "Scaling laws ignore how parameters are arranged; practice keeps adding depth."
+  buys: ["A falsifiable depth/width rule", "7B: 32L x 4096W loss 2.298 vs 64L x 2816W 2.417"]
+  costs: ["Single seed (42), few points per width", "Two critical-depth formulas that disagree outside W~512", "Internal inconsistencies in 7B parameter counts (see ERRATA)", "Code not released"]
+  pick_when: "As a hypothesis to test in our own depth/width sweep, not as a design rule."
+  note_file: notes/depth-delusion.md
