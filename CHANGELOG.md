@@ -26,6 +26,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of the run; `configs/mqar_smoke.yaml` is a seconds-long example. `data.data_dir` is now
   optional in the config (required for the default `source: shards`), and the data source is a
   small `BatchSource` protocol that both the shard loader and `MQARBatches` satisfy (#39).
+- Training: `train()` takes `git=` so a remote container without `.git` records the commit the
+  launcher read; every history entry gains `train_seconds` (cumulative training time, `null` at
+  step 0) and `metrics.device_name` records the CUDA device, both required in the results JSON.
+  The new `attnlab.train.calibrate` turns a short run into steady tokens per second and a
+  projected cost for a token budget, at the Modal H100 price from the design doc (#54).
 ### Changed
 
 - Evaluation: `validation_loss` now averages over labelled positions only (targets of `-100` are

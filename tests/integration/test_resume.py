@@ -102,6 +102,9 @@ def test_resume_mid_interval_matches_uninterrupted(tmp_path: Path) -> None:
     assert entry["git_dirty"] == resumed["git_dirty"]
     assert entry["data_meta_sha256"] == meta_sha256(FIXTURE) == resumed["data_meta_sha256"]
     assert reference["resumes"] == []
+    # the training clock continues across the restart instead of starting again at zero
+    seconds = [h["train_seconds"] for h in resumed["metrics"]["history"][1:]]
+    assert seconds == sorted(set(seconds))
 
 
 def test_resume_from_an_explicit_path(tmp_path: Path) -> None:

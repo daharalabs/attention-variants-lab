@@ -48,9 +48,24 @@ def _metrics() -> dict[str, Any]:
         "num_non_embedding_params": 8_000,
         "peak_memory_bytes": None,
         "softmax_impls": ["reference"],
+        "device_name": None,
         "history": [
-            {"step": 0, "train_loss": 4.0, "train_loss_avg": 4.0, "val_loss": None, "lr": 1e-4},
-            {"step": 10, "train_loss": 2.5, "train_loss_avg": 2.625, "val_loss": 2.75, "lr": 1e-5},
+            {
+                "step": 0,
+                "train_loss": 4.0,
+                "train_loss_avg": 4.0,
+                "val_loss": None,
+                "lr": 1e-4,
+                "train_seconds": None,
+            },
+            {
+                "step": 10,
+                "train_loss": 2.5,
+                "train_loss_avg": 2.625,
+                "val_loss": 2.75,
+                "lr": 1e-5,
+                "train_seconds": 12.5,
+            },
         ],
     }
 
@@ -125,6 +140,28 @@ def test_validate_requires_train_loss_avg(tmp_path: Path) -> None:
         validate_run_result(obj)
     obj["metrics"]["history"][1]["train_loss_avg"] = "low"
     with pytest.raises(ValueError, match=r"history\[1\]\.train_loss_avg"):
+        validate_run_result(obj)
+
+
+def test_validate_requires_device_name_and_train_seconds_but_allows_null(tmp_path: Path) -> None:
+    _, obj = _written(tmp_path)
+    assert obj["metrics"]["device_name"] is None
+    assert obj["metrics"]["history"][0]["train_seconds"] is None
+    obj["metrics"]["device_name"] = "NVIDIA H100 80GB HBM3"
+    validate_run_result(obj)
+    obj["metrics"]["device_name"] = 3
+    with pytest.raises(ValueError, match="device_name"):
+        validate_run_result(obj)
+    del obj["metrics"]["device_name"]
+    with pytest.raises(ValueError, match="device_name"):
+        validate_run_result(obj)
+
+    _, obj = _written(tmp_path / "again")
+    obj["metrics"]["history"][1]["train_seconds"] = "slow"
+    with pytest.raises(ValueError, match=r"history\[1\]\.train_seconds"):
+        validate_run_result(obj)
+    del obj["metrics"]["history"][1]["train_seconds"]
+    with pytest.raises(ValueError, match=r"history\[1\]\.train_seconds"):
         validate_run_result(obj)
 
 

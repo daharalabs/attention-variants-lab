@@ -101,7 +101,15 @@ def test_periodic_checkpoints_and_grad_accum(tmp_path: Path) -> None:
 def test_same_seed_gives_identical_runs(tmp_path: Path) -> None:
     first = _read(train(_smoke(tmp_path / "a", "train.max_steps=3", "train.eval_every=3")))
     second = _read(train(_smoke(tmp_path / "b", "train.max_steps=3", "train.eval_every=3")))
-    assert first["metrics"]["history"] == second["metrics"]["history"]
+
+    def numbers(obj: dict[str, Any]) -> list[dict[str, Any]]:
+        # train_seconds is wall-clock time: it differs between any two runs
+        return [
+            {k: v for k, v in entry.items() if k != "train_seconds"}
+            for entry in obj["metrics"]["history"]
+        ]
+
+    assert numbers(first) == numbers(second)
 
 
 def test_init_from_starts_from_the_saved_weights(tmp_path: Path) -> None:
@@ -232,3 +240,27 @@ def test_cli_runs_a_config_with_overrides(
     printed = capsys.readouterr().out.strip()
     assert Path(printed) == tmp_path / "results" / "smoke" / "smoke.json"
     validate_run_result(_read(Path(printed)))
+
+
+def test_smoke_history_has_train_seconds(tmp_path: Path) -> None:
+    obj = _read(train(_smoke(tmp_path, "train.max_steps=6", "train.eval_every=2")))
+    validate_run_result(obj)
+    history = obj["metrics"]["history"]
+    assert [h["step"] for h in history] == [0, 2, 4, 6]
+    assert history[0]["train_seconds"] is None
+    seconds = [h["train_seconds"] for h in history[1:]]
+    assert all(isinstance(s, float) and s > 0 for s in seconds)
+    assert seconds == sorted(set(seconds))  # strictly increasing
+    assert seconds[-1] <= obj["metrics"]["tokens_seen"] / obj["metrics"]["train_tokens_per_s"]
+    assert obj["metrics"]["device_name"] is None  # cpu
+
+
+def test_train_uses_the_git_info_it_is_given(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "attnlab.train.loop.git_info", lambda *a, **k: pytest.fail("read git instead of using it")
+    )
+    cfg = _smoke(tmp_path, "train.max_steps=2", "train.eval_every=2")
+    obj = _read(train(cfg, git={"commit": "abc", "dirty": False}))
+    assert (obj["git_commit"], obj["git_dirty"]) == ("abc", False)
