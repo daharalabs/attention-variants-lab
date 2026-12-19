@@ -15,8 +15,10 @@ also a hard, non-differentiable choice: gradients flow only through the kept sco
 
 Rule: for query ``i`` and head ``h``, take the scaled scores ``q_i . k_j / sqrt(d)`` plus any
 positional bias over the causal keys ``j <= i``, keep the ``k`` largest and softmax over those
-alone. With ``k`` or fewer causal keys every key is kept, so the result is exactly full
-causal attention. Ties are broken by ``torch.topk``.
+alone. Selection and softmax share one scale, ``logit_scale / sqrt(d)``: without a bias the
+ranking would not notice it, but with one (ALiBi, T5) the scale changes which keys win. With
+``k`` or fewer causal keys every key is kept, so the result is exactly full causal attention.
+Ties are broken by ``torch.topk``.
 
 The selection depends on the scores, so a position-only mask cannot express it. This class
 overrides :meth:`~attnlab.attention.mha.MHA._refine_mask`, the hook that runs between the
@@ -31,7 +33,7 @@ Explicit Selection", arXiv:1912.11637.
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any
 
 import torch
 from torch import Tensor
@@ -49,7 +51,8 @@ class TopK(MHA):
     Args:
         k: keys kept per query and head (builder default 64). With fewer causal keys all are
             kept.
-        qk_norm, impl: as in :class:`~attnlab.attention.mha.MHA`.
+        **mha_kwargs: the options of :class:`~attnlab.attention.mha.MHA` (``sink_logit``,
+            ``qk_norm``, ``logit_scale``, ``impl``, and any added later), forwarded as they are.
 
     Uses ``cfg.n_kv_heads`` key/value heads and the full KV cache.
     """
@@ -61,12 +64,11 @@ class TopK(MHA):
         layer_idx: int,
         *,
         k: int = 64,
-        qk_norm: bool = False,
-        impl: Literal["reference", "sdpa"] = "reference",
+        **mha_kwargs: Any,
     ) -> None:
         if k < 1:
             raise ValueError(f"k must be at least 1, got {k}")
-        super().__init__(cfg, pos, layer_idx, qk_norm=qk_norm, impl=impl)
+        super().__init__(cfg, pos, layer_idx, **mha_kwargs)
         self.k = k
 
     def _refine_mask(self, q: Tensor, keys: Tensor, bias: Tensor | None, mask: Tensor) -> Tensor:
@@ -77,7 +79,9 @@ class TopK(MHA):
             scores = q.to(compute) @ keys.repeat_interleave(group, dim=1).to(compute).transpose(
                 -1, -2
             )
-            scores = scores * q.shape[-1] ** -0.5  # the scale softmax_attention uses
+            # The scale softmax_attention uses, logit_scale included: with a positional bias
+            # the ranking depends on it, so selecting with another scale picks the wrong keys.
+            scores = scores * (self.logit_scale * q.shape[-1] ** -0.5)
             if bias is not None:
                 scores = scores + bias.to(compute)
             scores = scores.masked_fill(~mask, torch.finfo(compute).min)

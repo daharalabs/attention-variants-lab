@@ -40,7 +40,7 @@ arXiv:1904.10509.
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any
 
 import torch
 from torch import Tensor
@@ -61,8 +61,7 @@ class _SparseTransformer(MHA):
         layer_idx: int,
         *,
         stride: int = 32,
-        qk_norm: bool = False,
-        impl: Literal["reference", "sdpa"] = "reference",
+        **mha_kwargs: Any,
     ) -> None:
         if stride < 1:
             raise ValueError(f"stride must be at least 1, got {stride}")
@@ -71,7 +70,7 @@ class _SparseTransformer(MHA):
                 f"{type(self).__name__} splits its heads between two patterns, so n_heads must "
                 f"be even, got {cfg.n_heads}"
             )
-        super().__init__(cfg, pos, layer_idx, qk_norm=qk_norm, impl=impl)
+        super().__init__(cfg, pos, layer_idx, **mha_kwargs)
         self.stride = stride
 
     def _pattern_a(self, q: Tensor, k: Tensor) -> Tensor:
@@ -97,7 +96,8 @@ class SparseStrided(_SparseTransformer):
     Args:
         stride: the paper's ``l``; about ``sqrt(n)`` for a context of ``n`` (builder default
             32 for ``n = 1024``).
-        qk_norm, impl: as in :class:`~attnlab.attention.mha.MHA`.
+        **mha_kwargs: the options of :class:`~attnlab.attention.mha.MHA` (``sink_logit``,
+            ``qk_norm``, ``logit_scale``, ``impl``, and any added later), forwarded as they are.
     """
 
     def _pattern_a(self, q: Tensor, k: Tensor) -> Tensor:
@@ -116,7 +116,8 @@ class SparseFixed(_SparseTransformer):
         stride: block length ``l``.
         n_summary: the paper's ``c``, number of summary columns per block (8 in its example
             with ``l = 128``); at most ``stride``.
-        qk_norm, impl: as in :class:`~attnlab.attention.mha.MHA`.
+        **mha_kwargs: the options of :class:`~attnlab.attention.mha.MHA` (``sink_logit``,
+            ``qk_norm``, ``logit_scale``, ``impl``, and any added later), forwarded as they are.
     """
 
     def __init__(
@@ -127,12 +128,11 @@ class SparseFixed(_SparseTransformer):
         *,
         stride: int = 32,
         n_summary: int = 8,
-        qk_norm: bool = False,
-        impl: Literal["reference", "sdpa"] = "reference",
+        **mha_kwargs: Any,
     ) -> None:
         if not 1 <= n_summary <= stride:
             raise ValueError(f"n_summary must be between 1 and stride={stride}, got {n_summary}")
-        super().__init__(cfg, pos, layer_idx, stride=stride, qk_norm=qk_norm, impl=impl)
+        super().__init__(cfg, pos, layer_idx, stride=stride, **mha_kwargs)
         self.n_summary = n_summary
 
     def _pattern_a(self, q: Tensor, k: Tensor) -> Tensor:

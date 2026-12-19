@@ -31,7 +31,7 @@ with Attention Sinks", arXiv:2309.17453.
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any
 
 import torch
 from torch import Tensor
@@ -52,7 +52,8 @@ class SlidingWindow(MHA):
     Args:
         window: number of positions each query reads, itself included (the builder default is
             256; Mistral uses 4096, gpt-oss 128).
-        sink_logit, qk_norm, impl: as in :class:`~attnlab.attention.mha.MHA`.
+        **mha_kwargs: the options of :class:`~attnlab.attention.mha.MHA` (``sink_logit``,
+            ``qk_norm``, ``logit_scale``, ``impl``, and any added later), forwarded as they are.
 
     Everything else (projections, rotation, positional bias, sink) is inherited from
     :class:`~attnlab.attention.mha.MHA`; this class only swaps the cache and the mask.
@@ -65,13 +66,11 @@ class SlidingWindow(MHA):
         layer_idx: int,
         *,
         window: int = 256,
-        sink_logit: bool = False,
-        qk_norm: bool = False,
-        impl: Literal["reference", "sdpa"] = "reference",
+        **mha_kwargs: Any,
     ) -> None:
         if window < 1:
             raise ValueError(f"window must be at least 1, got {window}")
-        super().__init__(cfg, pos, layer_idx, sink_logit=sink_logit, qk_norm=qk_norm, impl=impl)
+        super().__init__(cfg, pos, layer_idx, **mha_kwargs)
         self.window = window
 
     def _cache_step(
@@ -99,7 +98,11 @@ class SlidingWindow(MHA):
 
 @register_mixer("sliding_window_sink")
 class SlidingWindowSink(SlidingWindow):
-    """Sliding-window attention with the gpt-oss learned per-head sink logit always on."""
+    """Sliding-window attention with the gpt-oss learned per-head sink logit always on.
+
+    Takes ``window`` and the :class:`~attnlab.attention.mha.MHA` options except ``sink_logit``
+    (always ``True`` here, so passing it raises ``TypeError``).
+    """
 
     def __init__(
         self,
@@ -108,9 +111,6 @@ class SlidingWindowSink(SlidingWindow):
         layer_idx: int,
         *,
         window: int = 256,
-        qk_norm: bool = False,
-        impl: Literal["reference", "sdpa"] = "reference",
+        **mha_kwargs: Any,
     ) -> None:
-        super().__init__(
-            cfg, pos, layer_idx, window=window, sink_logit=True, qk_norm=qk_norm, impl=impl
-        )
+        super().__init__(cfg, pos, layer_idx, window=window, sink_logit=True, **mha_kwargs)
