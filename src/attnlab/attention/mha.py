@@ -55,12 +55,15 @@ class MHA(Mixer):
             available with ``sink_logit`` or a score-bias positional scheme).
 
     Class attribute ``kv_heads_rule`` fixes ``H_kv``: ``"cfg"`` uses ``cfg.n_kv_heads``,
-    ``"all"`` uses ``cfg.n_heads`` and ``"one"`` uses 1.
+    ``"all"`` uses ``cfg.n_heads`` and ``"one"`` uses 1. Class attribute ``require_grouping``
+    makes building raise unless ``H_kv < H``; only :class:`GQA` sets it, so every other
+    ``"cfg"``-rule mixer built on this class may use ``n_kv_heads == n_heads``.
     """
 
     accepts = frozenset({"none", "rotary", "bias"})
     cache_kind = "kv"
     kv_heads_rule: ClassVar[Literal["cfg", "all", "one"]] = "cfg"
+    require_grouping: ClassVar[bool] = False
 
     def __init__(
         self,
@@ -78,7 +81,7 @@ class MHA(Mixer):
             raise ValueError(
                 f"n_heads={cfg.n_heads} must be a multiple of n_kv_heads={self.n_kv_heads}"
             )
-        if self.kv_heads_rule == "cfg" and self.n_kv_heads == cfg.n_heads:
+        if self.require_grouping and self.n_kv_heads == cfg.n_heads:
             raise ValueError(
                 f"mixer 'gqa' needs n_kv_heads < n_heads, got n_kv_heads={self.n_kv_heads} "
                 f"with n_heads={cfg.n_heads} (an unset n_kv_heads counts as n_heads): that is "
@@ -176,6 +179,7 @@ class GQA(MHA):
     """
 
     kv_heads_rule = "cfg"
+    require_grouping = True
 
 
 @register_mixer("mqa")
