@@ -1,0 +1,147 @@
+"""Integration: the loop stops on the first non-finite loss or gradient, and logs a window mean."""
+
+from __future__ import annotations
+
+import json
+import statistics
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+import torch
+from torch import Tensor
+
+from attnlab.models.decoder import DecoderLM
+from attnlab.train import loop
+from attnlab.train.config import RunConfig, load_config
+from attnlab.train.loop import train
+
+pytestmark = pytest.mark.integration
+
+ROOT = Path(__file__).resolve().parents[2]
+SMOKE = ROOT / "configs" / "smoke.yaml"
+FIXTURE = ROOT / "tests" / "fixtures" / "tiny_corpus"
+
+Transform = Callable[[Tensor, Tensor], tuple[Tensor, Tensor]]
+
+
+def _smoke(tmp_path: Path, *overrides: str) -> RunConfig:
+    return load_config(
+        SMOKE,
+        [
+            f"data.data_dir={FIXTURE}",
+            f"results_dir={tmp_path / 'results'}",
+            f"checkpoint_dir={tmp_path / 'checkpoints'}",
+            *overrides,
+        ],
+    )
+
+
+class _Wrapper:
+    """Wraps ``forward_loss``: counts calls, records each cross-entropy, can rewrite the loss."""
+
+    def __init__(self, transform: dict[int, Transform] | None = None) -> None:
+        self.calls = 0
+        self.ce: list[float] = []
+        self._transform = transform or {}
+        self._real = loop.forward_loss
+
+    def __call__(
+        self, model: DecoderLM, x: Tensor, y: Tensor, *, autocast_dtype: torch.dtype | None
+    ) -> tuple[Tensor, Tensor]:
+        self.calls += 1
+        total, ce = self._real(model, x, y, autocast_dtype=autocast_dtype)
+        change = self._transform.get(self.calls)
+        if change is not None:
+            total, ce = change(total, ce)
+        self.ce.append(float(ce.detach()))
+        return total, ce
+
+
+def _install(monkeypatch: pytest.MonkeyPatch, wrapper: _Wrapper) -> None:
+    monkeypatch.setattr("attnlab.train.loop.forward_loss", wrapper)
+
+
+def test_nonfinite_loss_raises_at_that_step(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    wrapper = _Wrapper({3: lambda total, ce: (total * float("nan"), ce * float("nan"))})
+    _install(monkeypatch, wrapper)
+    with pytest.raises(RuntimeError, match="train loss is nan at step 3"):
+        train(_smoke(tmp_path))
+    assert wrapper.calls == 3
+    assert not (tmp_path / "results").exists()
+
+
+def test_nonfinite_grad_norm_raises_before_the_step(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # call 3: the reported loss is finite, the gradients are not
+    wrapper = _Wrapper({3: lambda total, ce: (ce * torch.tensor(float("inf")), ce)})
+    _install(monkeypatch, wrapper)
+    steps: list[int] = []
+    real_step = torch.optim.AdamW.step
+
+    def counting_step(self: torch.optim.AdamW, *args: Any, **kwargs: Any) -> Any:
+        steps.append(1)
+        return real_step(self, *args, **kwargs)
+
+    monkeypatch.setattr(torch.optim.AdamW, "step", counting_step)
+    with pytest.raises(RuntimeError, match=r"gradient norm is (inf|nan) at step 3"):
+        train(_smoke(tmp_path))
+    assert len(steps) == 2
+
+
+def test_nonfinite_grad_norm_raises_without_clipping_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    wrapper = _Wrapper({2: lambda total, ce: (ce * torch.tensor(float("inf")), ce)})
+    _install(monkeypatch, wrapper)
+    with pytest.raises(RuntimeError, match=r"gradient norm is (inf|nan) at step 2"):
+        train(_smoke(tmp_path, "optim.grad_clip=0"))
+
+
+def test_error_names_the_last_checkpoint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    wrapper = _Wrapper({5: lambda total, ce: (total * float("nan"), ce * float("nan"))})
+    _install(monkeypatch, wrapper)
+    with pytest.raises(RuntimeError, match=r"step_4\.pt"):
+        train(_smoke(tmp_path, "train.checkpoint_every=2"))
+
+
+def test_error_without_a_checkpoint_says_none_was_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    wrapper = _Wrapper({2: lambda total, ce: (total * float("nan"), ce * float("nan"))})
+    _install(monkeypatch, wrapper)
+    with pytest.raises(RuntimeError, match="no checkpoint"):
+        train(_smoke(tmp_path))
+
+
+def test_interval_average_is_the_window_mean(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    wrapper = _Wrapper()
+    _install(monkeypatch, wrapper)
+    path = train(_smoke(tmp_path))  # smoke: 40 updates, grad_accum 1, eval every 20
+    metrics = json.loads(path.read_text(encoding="utf-8"))["metrics"]
+    history = metrics["history"]
+    assert [h["step"] for h in history] == [0, 20, 40]
+    assert wrapper.calls == 40  # call i is update i - 1
+    assert history[0]["train_loss_avg"] == history[0]["train_loss"]
+    assert history[1]["train_loss_avg"] == pytest.approx(statistics.fmean(wrapper.ce[0:20]))
+    assert history[2]["train_loss_avg"] == pytest.approx(statistics.fmean(wrapper.ce[20:40]))
+    assert metrics["final_train_loss_avg"] == history[-1]["train_loss_avg"]
+
+
+def test_interval_average_covers_a_short_last_window(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    wrapper = _Wrapper()
+    _install(monkeypatch, wrapper)
+    path = train(_smoke(tmp_path, "train.max_steps=7", "train.eval_every=3"))
+    history = json.loads(path.read_text(encoding="utf-8"))["metrics"]["history"]
+    assert [h["step"] for h in history] == [0, 3, 6, 7]
+    assert history[1]["train_loss_avg"] == pytest.approx(statistics.fmean(wrapper.ce[0:3]))
+    assert history[2]["train_loss_avg"] == pytest.approx(statistics.fmean(wrapper.ce[3:6]))
+    assert history[3]["train_loss_avg"] == pytest.approx(wrapper.ce[6])
