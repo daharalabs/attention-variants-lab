@@ -116,6 +116,9 @@ def validate_run_result(obj: dict[str, Any]) -> None:
     checkpoint, with the code and data of the session that restarted it (the top-level
     ``git_commit``, ``git_dirty`` and ``data_meta_sha256`` describe the last session only);
     ``[]`` for a run that was never interrupted.
+    ``softmax_impls`` is a list of str: the sorted distinct ``impl`` of the model's mixers
+    (``[]`` when none has one; MLA, NSA and CSA have no switch and always run the reference
+    softmax), so a speed comparison can check that its arms used the same softmax.
     Optional: ``metrics.peak_memory_bytes`` (int or ``None``) and ``checkpoint`` (str).
     """
     if not isinstance(obj, dict):
@@ -158,6 +161,13 @@ def validate_run_result(obj: dict[str, Any]) -> None:
         _check(metrics, key, _is_float, "a number", "metrics.")
     for key in ("tokens_seen", "num_params", "num_embedding_params", "num_non_embedding_params"):
         _check(metrics, key, _is_int, "an integer", "metrics.")
+    _check(
+        metrics,
+        "softmax_impls",
+        lambda v: isinstance(v, list) and all(isinstance(i, str) for i in v),
+        "a list of strings",
+        "metrics.",
+    )
     if "peak_memory_bytes" in metrics:
         _check(
             metrics,

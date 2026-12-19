@@ -47,6 +47,7 @@ def _metrics() -> dict[str, Any]:
         "num_embedding_params": 2_000,
         "num_non_embedding_params": 8_000,
         "peak_memory_bytes": None,
+        "softmax_impls": ["reference"],
         "history": [
             {"step": 0, "train_loss": 4.0, "train_loss_avg": 4.0, "val_loss": None, "lr": 1e-4},
             {"step": 10, "train_loss": 2.5, "train_loss_avg": 2.625, "val_loss": 2.75, "lr": 1e-5},
@@ -95,6 +96,22 @@ def test_validate_requires_schema_v2_fields(tmp_path: Path, where: tuple[str, ..
     del target[where[-1]]
     with pytest.raises(ValueError, match=where[-1]):
         validate_run_result(obj)
+
+
+def test_validate_requires_softmax_impls(tmp_path: Path) -> None:
+    _, obj = _written(tmp_path)
+    assert obj["metrics"]["softmax_impls"] == ["reference"]
+    del obj["metrics"]["softmax_impls"]
+    with pytest.raises(ValueError, match="softmax_impls"):
+        validate_run_result(obj)
+    obj["metrics"]["softmax_impls"] = "reference"  # a string, not a list
+    with pytest.raises(ValueError, match="softmax_impls"):
+        validate_run_result(obj)
+    obj["metrics"]["softmax_impls"] = [1]
+    with pytest.raises(ValueError, match="softmax_impls"):
+        validate_run_result(obj)
+    obj["metrics"]["softmax_impls"] = []  # no mixer has the switch: allowed
+    validate_run_result(obj)
 
 
 def test_validate_requires_train_loss_avg(tmp_path: Path) -> None:
