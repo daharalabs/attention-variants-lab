@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-19
+
 v0.1.0 (the scaffold and the knowledge base) was never tagged, so the first release, v0.2.0,
 includes both.
 
@@ -145,4 +147,5 @@ includes both.
   storage, the grouped output projection and the paper's heavily compressed sibling (HCA) are
   not built.
 
-[Unreleased]: https://github.com/sourav-dhar/attention-variants-lab/commits/main
+[Unreleased]: https://github.com/sourav-dhar/attention-variants-lab/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/sourav-dhar/attention-variants-lab/releases/tag/v0.2.0
