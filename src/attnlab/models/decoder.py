@@ -85,16 +85,28 @@ class DecoderLM(nn.Module):
         return scheme
 
     def _init_weights(self) -> None:
-        """Normal(0, init_std) for every matrix; output projections scaled by 1/sqrt(2 L)."""
+        """Normal(0, init_std) for every matrix; output projections scaled by 1/sqrt(2 L).
+
+        Each block adds two sub-layer outputs to the residual stream, so scaling the output
+        projection of the mixer (``W_o``) and of the feed-forward (``W_2``) keeps the stream's
+        variance from growing with depth (GPT-2 convention). The contract: every mixer exposes
+        its output projection as an ``nn.Linear`` attribute named ``W_o``; a mixer without one
+        raises ``AttributeError`` rather than silently skipping the scaling.
+        """
         std = self.cfg.init_std
         for module in self.modules():
             if isinstance(module, nn.Linear | nn.Embedding):
                 nn.init.normal_(module.weight, mean=0.0, std=std)
         residual_std = std / math.sqrt(2 * self.cfg.n_layers)
         for block in self.block_list:
-            for projection in (getattr(block.mixer, "W_o", None), block.ffn.W_2):
-                if projection is not None:
-                    nn.init.normal_(projection.weight, mean=0.0, std=residual_std)
+            mixer_out = getattr(block.mixer, "W_o", None)
+            if not isinstance(mixer_out, nn.Linear):
+                raise AttributeError(
+                    f"{type(block.mixer).__name__} must expose its output projection as an "
+                    "nn.Linear attribute named W_o (the model scales it at init)"
+                )
+            for projection in (mixer_out, block.ffn.W_2):
+                nn.init.normal_(projection.weight, mean=0.0, std=residual_std)
 
     def _additive_scheme(self) -> PositionalScheme | None:
         """The shared scheme the model adds to the embeddings, if there is one."""

@@ -1,8 +1,8 @@
 """Building blocks of the decoder: RMSNorm, the SwiGLU feed-forward and the pre-norm block.
 
 Everything is bias-free. A :class:`Block` is ``x + mixer(norm1(x))`` followed by
-``x + ffn(norm2(x))``: the norm sits *before* each sub-layer so the residual stream stays an
-un-normalised running sum, which trains stably without warm-up tricks at this depth.
+``x + ffn(norm2(x))``: the norm sits *before* each sub-layer, so the residual path itself is an
+identity and every sub-layer only adds to it.
 """
 
 from __future__ import annotations
