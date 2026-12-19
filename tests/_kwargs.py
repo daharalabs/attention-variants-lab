@@ -32,6 +32,9 @@ POSITIONAL_TEST_KWARGS: dict[str, dict[str, Any]] = {
     "nope": {},
     "sinusoidal": {},
     "learned": {},
+    "alibi": {},
+    "t5": {},
+    "shaw": {"max_relative": 4},  # T = 13 exceeds the clip, so the shared outer vector is used
 }
 
 

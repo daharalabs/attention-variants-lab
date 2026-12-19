@@ -8,9 +8,12 @@ added to the list below as they land.
 """
 
 from attnlab.positional import (  # noqa: F401
+    alibi,
     base,
     learned,
     registry,
     rope,
+    shaw,
     sinusoidal,
+    t5_bias,
 )
