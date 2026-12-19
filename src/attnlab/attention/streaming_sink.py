@@ -95,10 +95,8 @@ class StreamingSink(MHA):
         self.last_key_positions: Tensor = torch.empty(0, dtype=torch.long)
 
     def _cache_step(
-        self, k: Tensor, v: Tensor, positions: Tensor, cache: Cache | None
+        self, k: Tensor, v: Tensor, positions: Tensor, cache: Cache
     ) -> tuple[Tensor, Tensor, Tensor]:
-        if cache is None:
-            return k, v, positions
         assert isinstance(cache, CompositeCache), "StreamingSink needs a CompositeCache"
         sink, recent = cache.parts["sink"], cache.parts["recent"]
         assert isinstance(sink, KVCache) and isinstance(recent, RingKVCache)

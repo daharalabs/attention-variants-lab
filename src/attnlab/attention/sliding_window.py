@@ -75,10 +75,8 @@ class SlidingWindow(MHA):
         self.window = window
 
     def _cache_step(
-        self, k: Tensor, v: Tensor, positions: Tensor, cache: Cache | None
+        self, k: Tensor, v: Tensor, positions: Tensor, cache: Cache
     ) -> tuple[Tensor, Tensor, Tensor]:
-        if cache is None:
-            return k, v, positions
         assert isinstance(cache, RingKVCache), "SlidingWindow needs a RingKVCache"
         # Keys come back in position order with their absolute positions, so the mask never
         # depends on which ring slot an entry sits in.
