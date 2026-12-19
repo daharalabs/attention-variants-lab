@@ -118,5 +118,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   past blocks by inner product with the block's mean-pooled key, `top_k` blocks in all (the own
   block counts toward `top_k`); no extra parameters, the full KV cache, and exactly dense causal
   attention when a query has at most `top_k` causal blocks.
+- DeepSeek-V4 compressed sparse attention (`csa`, reduced reference): a two-stream overlapping
+  compressor squeezes every `m` tokens into one shared key/value entry, a lightning indexer
+  (with its own compressor, trained by a DSA-style KL `aux_loss`, which the paper does not
+  specify) picks the top-`k` entries, and one softmax with a learned sink runs over them and a
+  window of recent raw tokens, with partial RoPE and an inverse rotation on the output. FP8/FP4
+  storage, the grouped output projection and the paper's heavily compressed sibling (HCA) are
+  not built.
 
 [Unreleased]: https://github.com/sourav-dhar/attention-variants-lab/commits/main

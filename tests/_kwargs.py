@@ -44,6 +44,7 @@ MIXER_TEST_KWARGS: dict[str, dict[str, Any]] = {
         "n_select": 2,
         "window": 4,
     },
+    "csa": {"compress_ratio": 4, "indexer_heads": 2, "indexer_dim": 8, "top_k": 2, "window": 4},
 }
 
 
