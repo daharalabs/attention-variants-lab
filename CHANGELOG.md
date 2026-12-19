@@ -36,6 +36,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   never the gradients); the error names the step and the last checkpoint written. Each history
   entry gains `train_loss_avg`, the mean training loss over the updates since the previous entry,
   and `metrics.final_train_loss_avg` records the last one (#38).
+- Checkpoints: a checkpoint now also stores the training loop's state (`loop_state`);
+  `restore_training()` returns it with the step and saved config, `latest_checkpoint()` finds the
+  file to resume from, and the new `train.keep_last_checkpoints` keeps only the newest periodic
+  checkpoints (`0` keeps all) (#25).
 
 ## [0.2.0] - 2026-12-19
 

@@ -145,3 +145,14 @@ def test_base_config_is_about_30m_parameters() -> None:
     cfg = load_config(CONFIGS / "base_30m.yaml")
     assert cfg.model.max_seq_len == 1024
     assert 29.5e6 < DecoderLM(cfg.model).num_params() < 30.5e6
+
+
+def test_keep_last_checkpoints_defaults_to_keeping_all(tmp_path: Path) -> None:
+    assert load_config(_write(tmp_path)).train.keep_last_checkpoints == 0
+    loaded = load_config(_write(tmp_path), ["train.keep_last_checkpoints=2"])
+    assert loaded.train.keep_last_checkpoints == 2
+
+
+def test_negative_keep_last_checkpoints_raises(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="keep_last_checkpoints"):
+        load_config(_write(tmp_path), ["train.keep_last_checkpoints=-1"])
