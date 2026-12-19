@@ -22,9 +22,13 @@ replaces)::
     head        = (1 - lambda_init) * RMSNorm(DiffAttn(X))
     out         = Concat(head_1, ..., head_h) W_O
 
-``lambda`` is one scalar shared by every head of the layer; the four learnable vectors only
-re-parameterise it so that it starts near ``lambda_init`` and learns at the speed of the other
-weights. The ``N(0, 0.1)`` draw of their initial values is this reference's choice, following
+``lambda`` is one scalar shared by every head of the layer. The paper: "In order to synchronize
+the learning dynamics, we re-parameterize the scalar λ as" the expression above, with
+``lq1, lk1, lq2, lk2`` learnable vectors and ``lambda_init`` a constant "used for the
+initialization of λ"; so it starts near ``lambda_init`` and learns at the speed of the other
+weights. For ``lambda_init`` the paper says "We empirically find that the setting
+λinit=0.8−0.6×exp(−0.3⋅(l−1)) works well in practice", where ``l`` is the layer index in
+``[1, L]``. The ``N(0, 0.1)`` draw of their initial values is this reference's choice, following
 the authors' released code (microsoft/unilm, ``Diff-Transformer``).
 
 The RMSNorm is applied to each head on its own (the paper draws it as a GroupNorm
@@ -32,7 +36,8 @@ with one group per head and does not say whether the gains differ between heads)
 learnable gain over the ``2d`` channels is shared by the heads, which is this reference's
 choice (the authors' released code does the same). Whatever scale the norm removes, the
 fixed ``(1 - lambda_init)`` multiplier restores the size a plain Transformer head would
-have, which keeps its gradients comparable.
+have: "We use a fixed multiplier (1−λinit) as the scale of LN(·) to align the gradients with
+Transformer".
 
 Heads and parameters: with ``H = n_heads`` the head count of an equal-sized multi-head layer
 (``H`` even), a differential layer has ``h = H / 2`` heads, each with two width-``d`` queries
@@ -156,7 +161,7 @@ class DifferentialAttention(MHA):
         # A1 V and A2 V separately; (A1 - lambda A2) V = A1 V - lambda A2 V by linearity.
         # Both maps use MHA's scale, so logit_scale reaches them: scaling W_q by s scales Q1 and
         # Q2 alike, hence both score matrices, exactly what the option does.
-        scale = self.logit_scale * self.cfg.head_dim**-0.5
+        scale = self._softmax_scale()
         first, second = (
             softmax_attention(
                 q[:, rows], keys[:, krows], value, mask=mask, scale=scale, impl=self.impl
