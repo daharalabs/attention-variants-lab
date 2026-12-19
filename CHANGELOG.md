@@ -60,5 +60,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and delta-rule recurrences with their chunked forms (decay none, per head or per key
   channel), tested for exact equivalence with each other and with independent naive loops,
   including lengths that are not a multiple of the chunk and bf16 under strong decay.
+- Linear attention with the `elu(x) + 1` feature map (`linear`) and gated linear attention
+  (`gla`: per-key-channel, input-dependent decay and a swish output gate), both with a
+  constant-size float32 decode state, plus the shared causal depthwise `ShortConv` with its
+  decode state.
 
 [Unreleased]: https://github.com/sourav-dhar/attention-variants-lab/commits/main

@@ -13,6 +13,8 @@ from attnlab.attention import (  # noqa: F401
     base,
     cache,
     core,
+    gla,
+    linear,
     mha,
     mla,
     registry,
