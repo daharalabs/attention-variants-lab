@@ -51,5 +51,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   training length) and a learned position table (`learned`, which raises past its length), plus
   a positional-scheme contract suite that builds a two-layer decoder for every registered
   scheme (shapes, causality, cached decode, bf16).
+- Score-bias positions: ALiBi (`alibi`, fixed per-head distance slopes, with the released
+  code's rule for head counts that are not a power of two), the T5 relative bias (`t5`, one
+  learned scalar per head and log-spaced offset bucket, shared across layers) and Shaw relative
+  positions (`shaw`, learned per-head key and value vectors per clipped offset, unique per
+  layer).
 
 [Unreleased]: https://github.com/sourav-dhar/attention-variants-lab/commits/main
