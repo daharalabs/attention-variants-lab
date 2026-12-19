@@ -40,7 +40,10 @@ from attnlab.attention.registry import register_mixer
 
 @register_mixer("kda")
 class KimiDeltaAttention(DeltaNet):
-    """DeltaNet with a low-rank per-key-channel decay and a low-rank sigmoid output gate."""
+    """DeltaNet with a low-rank per-key-channel decay and a low-rank sigmoid output gate.
+
+    ``cfg.n_kv_heads`` is unused, as in :class:`~attnlab.attention.deltanet.DeltaNet`.
+    """
 
     def _build_decay(self) -> None:
         rank = self.cfg.head_dim

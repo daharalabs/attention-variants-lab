@@ -52,6 +52,8 @@ class LinearAttention(Mixer):
     Args:
         chunk_size: block length of the chunked kernel used when more than one token is
             processed at once.
+
+    ``cfg.n_kv_heads`` is unused: keys and values have one head per query head.
     """
 
     accepts = frozenset({"none"})

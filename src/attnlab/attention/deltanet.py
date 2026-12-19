@@ -16,7 +16,7 @@ adds that); and the chunked training form carries a ``C x C`` triangular solve p
 
 Per head (``d_k = d_v = head_dim``)::
 
-    q_t, k_t = L2Norm(SiLU(ShortConv(W x_t)))            q is then scaled by d_k ** -0.5
+    q_t, k_t = L2Norm(SiLU(ShortConv(W x_t)))            q is then scaled by d_k ** -0.5 (*)
     v_t      = SiLU(ShortConv(W_v x_t))
     beta_t   = sigmoid(W_beta x_t)                        write strength, one per head
     S_t      = S_{t-1} (I - beta_t k_t k_t^T) + beta_t v_t k_t^T     (paper layout [d_v, d_k])
@@ -28,8 +28,10 @@ in :mod:`attnlab.attention._recurrent` use. A full forward uses the chunked kern
 decode the recurrent one; both run in float32 and keep the state in float32. The cache also
 holds the last ``conv_size - 1`` inputs of each short convolution.
 
-Deviation from the paper: the per-head output normalisation is an RMSNorm (learned gain),
-as in the later papers of the family.
+(*) The ``d_k ** -0.5`` query scale is not in the paper; the flash-linear-attention kernels
+default to it. The RMSNorm with learned gain before the output projection is in the paper
+(its Fig. 2 and the text of section 3.3); it is applied per head here (the paper does not say
+per head, flash-linear-attention does).
 
 The subclasses :class:`~attnlab.attention.gated_deltanet.GatedDeltaNet` and
 :class:`~attnlab.attention.kda.KimiDeltaAttention` change only two hooks, :meth:`log_decay`
@@ -73,6 +75,8 @@ class DeltaNet(Mixer):
         chunk_size: block length of the chunked kernel used when more than one token is
             processed at once.
         conv_size: kernel size of the causal depthwise convolutions on q, k and v.
+
+    ``cfg.n_kv_heads`` is unused: keys and values have one head per query head.
     """
 
     accepts = frozenset({"none"})

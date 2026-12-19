@@ -50,6 +50,8 @@ def mamba2_decay_init(n_a: int, n_dt: int) -> tuple[Tensor, Tensor]:
 
     ``A ~ U(1, 16)`` and ``dt ~ logU(1e-3, 1e-1)``; ``A_log = log A`` and ``dt_bias`` is the
     inverse softplus ``dt + log(1 - exp(-dt))``, so ``softplus(dt_bias) = dt`` exactly.
+    Mamba2 and flash-linear-attention also clamp ``dt`` at ``dt_init_floor=1e-4``; that is a
+    no-op for ``dt >= 1e-3``, so "matches the reference" is exact.
 
     Provenance: neither the Gated DeltaNet nor the Kimi Linear paper states these ranges (both
     only say they follow Mamba2). They are the ``A_init_range=(1, 16)``, ``dt_min=0.001``,
@@ -68,7 +70,10 @@ def mamba2_decay_init(n_a: int, n_dt: int) -> tuple[Tensor, Tensor]:
 
 @register_mixer("gated_deltanet")
 class GatedDeltaNet(DeltaNet):
-    """DeltaNet with a per-head scalar decay and a SiLU output gate."""
+    """DeltaNet with a per-head scalar decay and a SiLU output gate.
+
+    ``cfg.n_kv_heads`` is unused, as in :class:`~attnlab.attention.deltanet.DeltaNet`.
+    """
 
     def _build_decay(self) -> None:
         self.W_a = nn.Linear(self.cfg.d_model, self.n_heads, bias=False)

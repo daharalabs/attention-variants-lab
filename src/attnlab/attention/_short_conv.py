@@ -2,9 +2,10 @@
 
 Problem answered. A linear-attention state is written one token at a time from that token's
 key and value alone, so a pure recurrence has no cheap way to see its immediate neighbours
-(the previous word of a bigram). The Mamba, DeltaNet and GLA families put a tiny convolution
+(the previous word of a bigram). The Mamba and DeltaNet families put a tiny convolution
 (kernel 4) over the projected inputs before the recurrence, so each write already mixes the
-last few tokens.
+last few tokens. (GLA's own block has none; the DeltaNet paper adds one to GLA only as an
+ablation.)
 
 Cost introduced. A few extra parameters, and a second kind of decode state: the last
 ``K - 1`` inputs of every channel must be kept next to the matrix state so that stepping one
