@@ -32,7 +32,8 @@ def test_alibi_slopes_8_heads():
 
 
 def test_alibi_slopes_power_of_two_start_and_ratio():
-    # In general, for n heads the sequence starts at 2^(-8/n) and uses the same value as ratio.
+    # The paper's rule: for n heads the sequence starts at 2^(-8/n) and uses the same value as
+    # its ratio. For powers of two the released code agrees with it exactly.
     for n in (1, 2, 4, 16, 32):
         start = 2.0 ** (-8 / n)
         assert alibi_slopes(n) == pytest.approx([start ** (i + 1) for i in range(n)], rel=1e-12)
@@ -45,6 +46,14 @@ def test_alibi_slopes_non_power_of_two():
     # n=3: pow2(2) + pow2(4)[0::2][:1]
     assert alibi_slopes(3) == [2.0**-4, 2.0**-8, 2.0**-2]
     assert len(alibi_slopes(12)) == 12 and alibi_slopes(12)[:8] == alibi_slopes(8)
+
+
+def test_alibi_non_power_of_two_differs_from_the_papers_formula():
+    # The paper (p. 5) states the rule for any n: start and ratio 2^(-8/n). The released code,
+    # which this module follows, does not use it when n is not a power of two.
+    paper = [2.0 ** (-8 * (i + 1) / 12) for i in range(12)]
+    assert alibi_slopes(12) != pytest.approx(paper)
+    assert alibi_slopes(8) == pytest.approx([2.0 ** (-8 * (i + 1) / 8) for i in range(8)])
 
 
 def test_alibi_slopes_are_in_unit_interval():
