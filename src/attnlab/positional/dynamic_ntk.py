@@ -14,11 +14,16 @@ implementation; the YaRN paper (Sec. 3.4) states the same idea as ``s = max(1, l
 
 The cost it introduced: the frequencies change with ``l``, so the rotation of every earlier token
 changes too. A correct cached decode would store keys *before* rotation and re-rotate them each
-step (the YaRN paper's remark, p. 6), which costs extra work per step. This lab's KV caches store
-keys rotated at write time, so cached decode takes the fast but slightly inconsistent route: a
-key written at length ``l_w`` keeps the base of ``l_w`` while the current query uses the base of
-the current length. ``exact_cached_decode`` is therefore ``False``, the positional contract's
-decode-equals-full check is skipped for this scheme, and the inconsistency has its own test.
+step (the YaRN paper's remark, p. 6), which costs extra work per step. Most of this lab's KV
+caches store keys rotated at write time, so cached decode takes the fast but slightly
+inconsistent route: a key written at length ``l_w`` keeps the base of ``l_w`` while the current
+query uses the base of the current length. ``StreamingSink`` is the exception (it caches keys
+un-rotated and rotates them at read time, as the paper recommends) and still differs from the
+full forward, because the base follows the length of each call: a step-by-step decode and a
+whole-sequence forward use different bases. Cached decode therefore differs from the full
+forward by design on every mixer, so ``exact_cached_decode`` is ``False``, the positional
+contract's decode-equals-full check is skipped for this scheme, and the inconsistency has its
+own test.
 Exact evaluation uses full-sequence forwards (for example ``loss_by_position``), where every
 position in a call shares one length. ``l`` is read from the positions of the call
 (``max(positions) + 1``), so during decode it is the length so far.

@@ -9,7 +9,10 @@ from typing import Any
 import pytest
 import torch
 
-from _kwargs import POSITIONAL_TEST_KWARGS
+from _kwargs import MIXER_TEST_KWARGS, POSITIONAL_TEST_KWARGS
+from attnlab.attention import mla as mla_module
+from attnlab.attention.base import MixerConfig
+from attnlab.attention.registry import build_mixer, mixer_class, mixer_names
 from attnlab.models.config import ModelConfig
 from attnlab.models.decoder import DecoderLM
 from attnlab.positional.dynamic_ntk import DynamicNTK
@@ -60,13 +63,18 @@ def _model(**overrides: Any) -> DecoderLM:
 
 @pytest.mark.parametrize("method", ["pi", "ntk", "dynamic_ntk", "yarn"])
 def test_scale_one_reduces_to_rope(method: str):
-    # (#5) At s = 1 every method must be plain RoPE. Dynamic NTK only below original_len: above
-    # it the base grows even at scale 1 (s * l / L - (s - 1) = l / L).
-    scheme = _scheme(SCHEMES[method], scale=1.0, original_len=16)
-    x = torch.randn(2, 3, 12, 8)
-    positions = torch.arange(12)
+    # (#5) At s = 1 every method must be plain RoPE, bit for bit, at a realistic width and over
+    # the whole trained length (a rounding difference in the frequencies is multiplied by the
+    # position, so a small head_dim and a short sequence cannot see it). Dynamic NTK only up to
+    # original_len: above it the base grows even at scale 1 (s * l / L - (s - 1) = l / L).
+    dims = {"d_model": 128, "n_heads": 2, "head_dim": 64, "max_seq_len": 4096}
+    scheme = build_positional(SCHEMES[method], **dims, scale=1.0, original_len=4096)
+    plain = build_positional("rope", **dims)
+    assert isinstance(scheme, RoPE) and isinstance(plain, RoPE)
+    x = torch.randn(1, 2, 4096, 64, generator=torch.Generator().manual_seed(0))
+    positions = torch.arange(4096)
     torch.testing.assert_close(
-        scheme.rotate(x, positions), _rope().rotate(x, positions), atol=1e-7, rtol=0
+        scheme.rotate(x, positions), plain.rotate(x, positions), atol=0, rtol=0
     )
 
 
@@ -293,3 +301,70 @@ def test_extend_context_reaches_the_mla_decoupled_rotary_key():
     with torch.no_grad():
         after = model(idx).logits
     assert bool(torch.isfinite(after).all()) and not torch.allclose(before, after)
+
+
+def test_yarn_temperature_on_mla_scales_only_the_decoupled_rotary_term(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    # Pins a known limit: MLA rotates only q_r and k_r, so YaRN's temperature multiplies the
+    # rotary part of the logit (q_r . k_r) by mscale ** 2 and leaves the content part
+    # (q_c . k_c) alone. It is not the paper's whole-logit temperature there.
+    seen: list[tuple[torch.Tensor, torch.Tensor]] = []
+    real = mla_module.softmax_attention
+
+    def spy(q: torch.Tensor, k: torch.Tensor, *args: Any, **kwargs: Any) -> torch.Tensor:
+        seen.append((q.detach(), k.detach()))
+        return real(q, k, *args, **kwargs)
+
+    monkeypatch.setattr(mla_module, "softmax_attention", spy)
+    kwargs: dict[str, Any] = {"scale": 8.0, "original_len": 16}
+    cfg = MixerConfig(d_model=32, n_heads=4, n_kv_heads=4, head_dim=8, n_layers=1, max_seq_len=64)
+    x = torch.randn(1, 6, 32, generator=torch.Generator().manual_seed(0))
+    positions = torch.arange(6)
+
+    def parts(pos: RoPE) -> tuple[torch.Tensor, torch.Tensor]:
+        torch.manual_seed(0)
+        mixer = build_mixer("mla", cfg, pos, 0).eval()
+        seen.clear()
+        with torch.no_grad():
+            mixer(x, positions)
+        q, k = seen[0]
+        d_h = cfg.head_dim
+        content = q[..., :d_h] @ k[..., :d_h].transpose(-1, -2)
+        rotary = q[..., d_h:] @ k[..., d_h:].transpose(-1, -2)
+        return content, rotary
+
+    yarn_content, yarn_rotary = parts(_scheme("rope_yarn", **kwargs))
+    ramp_content, ramp_rotary = parts(_RampOnlyYaRN(**DIMS, **kwargs))
+    factor = 0.1 * math.log(8.0) + 1.0
+    torch.testing.assert_close(yarn_content, ramp_content, atol=0, rtol=0)
+    torch.testing.assert_close(yarn_rotary, ramp_rotary * factor**2, atol=1e-6, rtol=1e-5)
+    assert not torch.allclose(yarn_rotary, ramp_rotary)
+
+
+ROTARY_MIXERS = [n for n in mixer_names() if "rotary" in mixer_class(n).accepts]
+
+
+@pytest.mark.parametrize("method", ["pi", "ntk", "yarn"])
+@pytest.mark.parametrize("name", ROTARY_MIXERS)
+def test_extended_rope_cached_decode_equals_full_forward_on_every_rotary_mixer(
+    name: str, method: str
+):
+    # The positional contract runs every scheme inside plain mha and the mixer contract runs
+    # every mixer with plain rope; this pairs them. T = 13 is past original_len = 8, so the
+    # extension is active. (Dynamic NTK is left out: its decode differs from the full forward
+    # by design, see test_dynamic_ntk_cached_decode_is_inconsistent_by_design.)
+    model = _model(
+        mixer=name,
+        mixer_kwargs=MIXER_TEST_KWARGS[name],
+        n_kv_heads=2,
+        init_std=0.1,  # larger weights so the logits are not tiny
+    )
+    extend_context(model, method, scale=2.0, original_len=8)  # type: ignore[arg-type]
+    idx = torch.randint(0, 64, (2, 13), generator=torch.Generator().manual_seed(1))
+    with torch.no_grad():
+        full = model(idx).logits
+        caches = model.init_caches(2, idx.device, torch.float32)
+        steps = torch.cat([model(idx[:, i : i + 1], caches=caches).logits for i in range(13)], 1)
+    assert bool(torch.isfinite(full).all())
+    torch.testing.assert_close(steps, full, atol=1e-4, rtol=1e-4)

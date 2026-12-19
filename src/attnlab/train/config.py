@@ -101,6 +101,13 @@ class RunConfig:
     :func:`attnlab.positional.extend.apply_transforms`), for example
     ``[{"name": "drope", "qk_norm": true}]``; they edit the run's model config, so the saved
     config and checkpoints describe the transformed model.
+
+    Two consequences. The check that ``data.seq_len`` fits ``model.max_seq_len`` runs *before*
+    the transforms, against the model as configured here, so ``extend_context`` cannot be used
+    to train at a length above that (it is for evaluating the extended model). And a saved run
+    config must not be fed back as input: it still lists ``transforms`` but its ``model`` is
+    already transformed, so applying them again would fail or compound; use the original config
+    with ``init_from`` pointing at the checkpoint instead.
     """
 
     experiment: str

@@ -15,7 +15,14 @@ window ``L``: pair ``d`` has wavelength ``lambda_d = 2 pi b ** (2d / D)`` and ma
 
 Longer context also flattens attention, so both ``q`` and ``k`` are scaled by
 ``sqrt(1/t) = 0.1 ln(s) + 1``, applied to cos and sin, so the logits grow by its square. The
-paper's defaults for the Llama family are ``alpha = 1`` and ``beta = 32``.
+paper's defaults for the Llama family are ``alpha = 1`` and ``beta = 32``. The temperature acts
+through the rotation, so it reaches every logit term only where the whole score goes through
+``rotate``; on multi-head latent attention only the decoupled rotary term ``q_r . k_r`` is
+rotated, so the temperature there is partial (``q_c . k_c`` is not scaled).
+
+The code writes the ramp as ``theta_d - (1 - gamma) * theta_d * (1 - 1 / s)``, the same number
+as the paper's form, because it is exactly ``theta_d`` at ``s = 1`` (the paper's form is off by
+a float32 rounding error there, which position multiplies into a visible rotation error).
 
 The cost it introduced: more hyper-parameters (``alpha``, ``beta`` and the temperature fit, which
 comes from LLaMA models and is not a law), and it is still tuned by a short fine-tune. Compute and
@@ -81,7 +88,8 @@ class YaRN(ScaledRoPE):
             self.original_len * theta / (2 * math.pi)
         )  # rotations in the trained window, L / lambda_d
         gamma = ((r - self.alpha) / (self.beta - self.alpha)).clamp(0.0, 1.0)  # ramp gamma(r)
-        return (1 - gamma) * theta / self.scale + gamma * theta  # h(theta_d), Eqs. 10-13
+        # h(theta_d), Eqs. 10-13, rearranged so that scale = 1 returns theta bit for bit
+        return theta - (1 - gamma) * theta * (1 - 1 / self.scale)
 
     def mscale(self) -> float:
         """``0.1 ln(s) + 1`` (Eq. 15), applied to cos and sin so logits scale by its square."""
