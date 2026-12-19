@@ -23,6 +23,7 @@ from attnlab.attention import (  # noqa: F401
     linear,
     mha,
     mla,
+    moba,
     nsa,
     registry,
     sliding_window,
