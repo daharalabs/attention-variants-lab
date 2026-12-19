@@ -1,4 +1,4 @@
-"""Command line: ``uv run python -m attnlab.train --config PATH [--set key=value ...]``."""
+"""Command line: ``uv run python -m attnlab.train --config PATH [--set k=v ...] [--resume X]``."""
 
 from __future__ import annotations
 
@@ -27,9 +27,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         metavar="KEY=VALUE",
         help="override a config key, e.g. optim.lr=3e-4 train.max_steps=20 (values are YAML)",
     )
+    parser.add_argument(
+        "--resume",
+        metavar="PATH|latest",
+        default=None,
+        help="continue from a checkpoint file, or from the newest one of this run ('latest'; "
+        "a fresh start if there is none)",
+    )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     cfg = load_config(args.config, args.overrides)
+    if args.resume is not None:
+        cfg.resume_from = args.resume
     print(train(cfg))
     return 0
 

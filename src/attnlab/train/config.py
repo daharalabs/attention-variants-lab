@@ -123,6 +123,11 @@ class RunConfig:
     ``[{"name": "drope", "qk_norm": true}]``; they edit the run's model config, so the saved
     config and checkpoints describe the transformed model.
 
+    ``resume_from`` continues an interrupted run: a checkpoint path, or ``"latest"`` for the
+    newest checkpoint in this run's own directory (a fresh start when there is none, which is
+    what an automatic retry after a preemption wants). The checkpoint must come from the same
+    config, ``resume_from`` aside; see :func:`attnlab.train.loop.train`.
+
     Two consequences. The check that ``data.seq_len`` fits ``model.max_seq_len`` runs *before*
     the transforms, against the model as configured here, so ``extend_context`` cannot be used
     to train at a length above that (it is for evaluating the extended model). And a saved run
@@ -141,6 +146,7 @@ class RunConfig:
     results_dir: str = "results"
     checkpoint_dir: str = "checkpoints"
     init_from: str | None = None
+    resume_from: str | None = None
     transforms: list[dict[str, Any]] = field(default_factory=list)
 
     def __post_init__(self) -> None:

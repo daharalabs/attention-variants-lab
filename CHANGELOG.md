@@ -40,6 +40,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `restore_training()` returns it with the step and saved config, `latest_checkpoint()` finds the
   file to resume from, and the new `train.keep_last_checkpoints` keeps only the newest periodic
   checkpoints (`0` keeps all) (#25).
+- Training: `train.resume_from` (CLI `--resume PATH|latest`) continues an interrupted run from a
+  checkpoint with the same final numbers, including from the middle of an eval window; a
+  checkpoint saved from a different config is refused with the first differing key before any
+  update. `train()` takes an `on_checkpoint` callback, and the results JSON gains a required
+  top-level `resumes` list (empty for an uninterrupted run) (#25).
 
 ## [0.2.0] - 2026-12-19
 

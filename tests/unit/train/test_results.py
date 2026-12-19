@@ -111,6 +111,39 @@ def test_validate_requires_train_loss_avg(tmp_path: Path) -> None:
         validate_run_result(obj)
 
 
+def test_validate_requires_resumes(tmp_path: Path) -> None:
+    _, obj = _written(tmp_path)
+    assert obj["resumes"] == []  # an uninterrupted run
+    del obj["resumes"]
+    with pytest.raises(ValueError, match="resumes"):
+        validate_run_result(obj)
+    obj["resumes"] = "none"
+    with pytest.raises(ValueError, match="resumes"):
+        validate_run_result(obj)
+    obj["resumes"] = [{"step": 6, "checkpoint": "ckpt/step_6.pt"}]
+    validate_run_result(obj)
+    obj["resumes"] = [{"step": "6", "checkpoint": "ckpt/step_6.pt"}]
+    with pytest.raises(ValueError, match=r"resumes\[0\]\.step"):
+        validate_run_result(obj)
+    obj["resumes"] = [{"step": 6}]
+    with pytest.raises(ValueError, match=r"resumes\[0\]\.checkpoint"):
+        validate_run_result(obj)
+
+
+def test_written_resumes_are_recorded(tmp_path: Path) -> None:
+    resumes = [{"step": 4, "checkpoint": "c/step_4.pt"}, {"step": 8, "checkpoint": "c/step_8.pt"}]
+    path = write_run_result(
+        _cfg(tmp_path),
+        _metrics(),
+        started_at="2026-12-19T10:00:00+00:00",
+        finished_at="2026-12-19T10:01:00+00:00",
+        device="cpu",
+        data_meta_sha256=None,
+        resumes=resumes,
+    )
+    assert json.loads(path.read_text(encoding="utf-8"))["resumes"] == resumes
+
+
 def test_schema_version_is_2(tmp_path: Path) -> None:
     _, obj = _written(tmp_path)
     assert SCHEMA_VERSION == 2
