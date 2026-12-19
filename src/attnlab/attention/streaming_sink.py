@@ -40,7 +40,7 @@ arXiv:2309.17453.
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any
 
 import torch
 from torch import Tensor
@@ -64,7 +64,8 @@ class StreamingSink(MHA):
             sinks.
         reindex_positions: rotate with slot positions inside the cache instead of true
             positions (see the module docstring).
-        qk_norm, impl: as in :class:`~attnlab.attention.mha.MHA`.
+        **mha_kwargs: the options of :class:`~attnlab.attention.mha.MHA` (``sink_logit``,
+            ``qk_norm``, ``logit_scale``, ``impl``, and any added later), forwarded as they are.
 
     Uses ``cfg.n_kv_heads`` key/value heads. Projections and the attention itself are inherited
     from :class:`~attnlab.attention.mha.MHA`; like :class:`SlidingWindow` this class only
@@ -83,14 +84,13 @@ class StreamingSink(MHA):
         n_sink: int = 4,
         window: int = 256,
         reindex_positions: bool = False,
-        qk_norm: bool = False,
-        impl: Literal["reference", "sdpa"] = "reference",
+        **mha_kwargs: Any,
     ) -> None:
         if n_sink < 0:
             raise ValueError(f"n_sink must be non-negative, got {n_sink}")
         if window < 1:
             raise ValueError(f"window must be at least 1, got {window}")
-        super().__init__(cfg, pos, layer_idx, qk_norm=qk_norm, impl=impl)
+        super().__init__(cfg, pos, layer_idx, **mha_kwargs)
         self.n_sink = n_sink
         self.window = window
         self.reindex_positions = reindex_positions
