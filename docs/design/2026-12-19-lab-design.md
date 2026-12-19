@@ -1,6 +1,6 @@
 # Attention Variants Lab — design
 
-Status: draft for review · 2026-12-19 · owner: Sourav Dhar
+Status: approved 2026-12-19 · owner: Sourav Dhar
 
 ## 1. Intent
 
