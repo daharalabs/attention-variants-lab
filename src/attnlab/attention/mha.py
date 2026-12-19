@@ -58,6 +58,10 @@ class MHA(Mixer):
             added after it). Not a weight: DroPE tunes one value per target length.
         impl: ``"reference"`` (explicit softmax) or ``"sdpa"`` (PyTorch's fused kernel; not
             available with ``sink_logit`` or a score-bias positional scheme).
+        output_gate: multiply the merged head outputs elementwise by ``sigmoid(x W_gate)``
+            before ``W_o`` (``W_gate``: ``d_model -> H * d``, no bias; see
+            :mod:`attnlab.attention.gated_attention`). Off by default, which leaves the
+            computation and the parameters unchanged.
 
     Class attribute ``kv_heads_rule`` fixes ``H_kv``: ``"cfg"`` uses ``cfg.n_kv_heads``,
     ``"all"`` uses ``cfg.n_heads`` and ``"one"`` uses 1. Class attribute ``require_grouping``
@@ -84,6 +88,7 @@ class MHA(Mixer):
         qk_norm: bool = False,
         logit_scale: float = 1.0,
         impl: Literal["reference", "sdpa"] = "reference",
+        output_gate: bool = False,
     ) -> None:
         super().__init__(cfg, pos, layer_idx)
         if not (math.isfinite(logit_scale) and logit_scale > 0):
@@ -118,6 +123,9 @@ class MHA(Mixer):
         self.W_k = nn.Linear(cfg.d_model, self.n_kv_heads * d, bias=False)
         self.W_v = nn.Linear(cfg.d_model, self.n_kv_heads * d, bias=False)
         self.W_o = nn.Linear(cfg.n_heads * d, cfg.d_model, bias=False)
+        self.W_gate: nn.Linear | None = (
+            nn.Linear(cfg.d_model, cfg.n_heads * d, bias=False) if output_gate else None
+        )
         self.sink_logit: nn.Parameter | None = (
             nn.Parameter(torch.zeros(cfg.n_heads)) if sink_logit else None
         )
@@ -179,7 +187,10 @@ class MHA(Mixer):
             out = softmax_attention(
                 q, keys, values, mask=mask, bias=bias, scale=scale, sink_logit=sink, impl=self.impl
             )
-        return self.W_o(out.transpose(1, 2).reshape(B, T, -1)), cache
+        merged = out.transpose(1, 2).reshape(B, T, -1)
+        if self.W_gate is not None:
+            merged = merged * torch.sigmoid(self.W_gate(x))
+        return self.W_o(merged), cache
 
     def _cache_step(
         self, k: Tensor, v: Tensor, positions: Tensor, cache: Cache
