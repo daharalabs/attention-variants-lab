@@ -143,9 +143,23 @@ def make_passkey(
     return ids, f" {passkey}"
 
 
-def _stream_seed(*ints: int) -> int:
-    """A 32-bit seed that is a pure function of the integers ``ints`` (mixed, not added)."""
-    return int(np.random.SeedSequence(list(ints)).generate_state(1)[0])
+_TRAIN, _VAL = 0, 1
+
+
+def _stream_seed(seed: int, domain: int, index: int) -> int:
+    """A 64-bit generator seed for example batch ``index`` of stream ``domain`` (0 train, 1 val).
+
+    The low 63 bits are a hash of ``(seed, domain, index)`` (so neighbouring indices are
+    unrelated); the top bit is ``domain``. Training seeds are therefore all below ``2**63`` and
+    validation seeds all at or above it: the two streams can never share a seed, whatever the
+    run seed and however many steps. Within a stream, distinct indices collide only by chance
+    at the 63-bit level.
+    """
+    if domain not in (_TRAIN, _VAL):
+        raise ValueError(f"domain must be 0 (train) or 1 (val), got {domain}")
+    state = np.random.SeedSequence([seed, domain, index]).generate_state(2, dtype=np.uint32)
+    low63 = (int(state[0]) << 31) | (int(state[1]) >> 1)
+    return (domain << 63) | low63
 
 
 class MQARBatches:
@@ -156,9 +170,9 @@ class MQARBatches:
     batch ``step`` of training is ``make_mqar(..., seed=_stream_seed(seed, 0, step))``, so a run
     resumed at step 700 sees the batch it would have seen without the interruption, and runs
     that differ only in the mechanism see identical examples. Validation batch ``i`` uses
-    ``_stream_seed(seed, 1, i)``, a stream disjoint from training's, and is the same on every
-    call. Examples are random, so the validation set is a fixed sample of the same task, not
-    held-out text.
+    ``_stream_seed(seed, 1, i)``, a stream whose seeds can never equal training's (the stream
+    is the seed's top bit, see :func:`_stream_seed`), and is the same on every call. Examples
+    are random, so the validation set is a fixed sample of the same task, not held-out text.
 
     Args:
         batch_size: Examples per batch.

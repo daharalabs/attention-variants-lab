@@ -5,7 +5,13 @@ from __future__ import annotations
 import pytest
 import torch
 
-from attnlab.data.synthetic import FILLER_SENTENCES, MQARBatches, make_mqar, make_passkey
+from attnlab.data.synthetic import (
+    FILLER_SENTENCES,
+    MQARBatches,
+    _stream_seed,
+    make_mqar,
+    make_passkey,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -166,3 +172,17 @@ def test_mqar_batches_validate_their_arguments_at_construction():
         MQARBatches(batch_size=2, seq_len=8, n_kv_pairs=4, vocab_size=VOCAB, seed=0)
     with pytest.raises(ValueError, match="batch_size"):
         MQARBatches(batch_size=0, seq_len=32, n_kv_pairs=4, vocab_size=VOCAB, seed=0)
+
+
+def test_train_and_val_seed_streams_cannot_coincide():
+    for seed in (0, 1, 2**31, 2**40 + 7):
+        train = [_stream_seed(seed, 0, i) for i in range(500)]
+        val = [_stream_seed(seed, 1, i) for i in range(500)]
+        assert max(train) < 2**63 <= min(val)  # the domain is the top bit: no overlap, ever
+        assert max(val) < 2**64
+        assert len(set(train)) == len(set(val)) == 500
+    assert _stream_seed(3, 0, 9) == _stream_seed(3, 0, 9)  # deterministic
+    with pytest.raises(ValueError, match="domain"):
+        _stream_seed(3, 2, 0)
+    # make_mqar accepts the full 64-bit range (torch.Generator.manual_seed does)
+    make_mqar(1, 16, 2, VOCAB, seed=_stream_seed(0, 1, 0))

@@ -152,7 +152,7 @@ def _make_sources(cfg: RunConfig) -> tuple[BatchSource, BatchSource]:
     """The ``(train, validation)`` batch sources for ``cfg.data.source``.
 
     Shards give two loaders over the same directory. MQAR gives one :class:`MQARBatches`
-    for both: its training and validation batches come from disjoint seed streams.
+    for both: its training and validation batches come from seed streams that cannot coincide.
     """
     d = cfg.data
     if d.source == "mqar":

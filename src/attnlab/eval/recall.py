@@ -16,6 +16,7 @@ reads as chance (or zero), not as a slightly worse perplexity.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Sequence
+from typing import Literal
 
 import numpy as np
 import torch
@@ -70,7 +71,8 @@ def passkey_accuracy(
     n_trials: int = 5,
     seed: int = 0,
     passkeys: Sequence[int] | None = None,
-) -> list[dict[str, float | int]]:
+    on_error: Literal["raise", "record"] = "raise",
+) -> list[dict[str, float | int | str | None]]:
     """Greedy passkey-retrieval accuracy for every (length, depth) cell.
 
     For each cell, ``n_trials`` prompts are built with
@@ -80,11 +82,21 @@ def passkey_accuracy(
     token. The passkeys are 5-digit integers drawn once from ``seed`` (or given as ``passkeys``;
     then ``n_trials`` is ``len(passkeys)``) and are the same in every cell, so cells differ
     only in length and depth. Lengths are not capped here: a positional scheme with a length
-    limit raises its own error.
+    limit (a learned table, say) raises its own ``ValueError`` from ``generate``.
 
-    Returns one row ``{"length", "depth", "accuracy", "n_trials"}`` per cell, in
-    ``lengths`` x ``depths`` order (all depths of the first length, then the next length).
+    ``on_error`` says what a ``ValueError`` in a cell does (only ``ValueError``, so real bugs
+    stay loud). ``"raise"`` (the default) re-raises it as a ``ValueError`` naming the cell's
+    length and depth, so a failure no longer hides which cell it came from; the rows computed
+    so far are lost. ``"record"`` keeps the sweep going: the cell's row has
+    ``accuracy: None`` and an ``"error"`` entry with the message, so a table can show "n/a"
+    for the cells a model cannot run.
+
+    Returns one row ``{"length", "depth", "accuracy", "n_trials"}`` per cell (plus ``"error"``
+    for a recorded failure), in ``lengths`` x ``depths`` order (all depths of the first
+    length, then the next length).
     """
+    if on_error not in ("raise", "record"):
+        raise ValueError(f"on_error must be 'raise' or 'record', got {on_error!r}")
     if passkeys is None:
         if n_trials < 1:
             raise ValueError(f"n_trials must be at least 1, got {n_trials}")
@@ -95,17 +107,33 @@ def passkey_accuracy(
         if not keys:
             raise ValueError("passkeys must not be empty")
     device = next(model.parameters()).device
-    rows: list[dict[str, float | int]] = []
+    rows: list[dict[str, float | int | str | None]] = []
     with evaluating(model):
         for length in lengths:
             for depth in depths:
                 correct = 0
-                for key in keys:
-                    ids, answer = make_passkey(encode, length, depth, key)
-                    expected = encode(answer)
-                    prompt = torch.tensor([ids], dtype=torch.int64, device=device)
-                    out = model.generate(prompt, max_new_tokens=len(expected))
-                    correct += int(out[0, len(ids) :].tolist() == expected)
+                try:
+                    for key in keys:
+                        ids, answer = make_passkey(encode, length, depth, key)
+                        expected = encode(answer)
+                        prompt = torch.tensor([ids], dtype=torch.int64, device=device)
+                        out = model.generate(prompt, max_new_tokens=len(expected))
+                        correct += int(out[0, len(ids) :].tolist() == expected)
+                except ValueError as err:
+                    if on_error == "raise":
+                        raise ValueError(
+                            f"passkey cell length={length}, depth={depth}: {err}"
+                        ) from err
+                    rows.append(
+                        {
+                            "length": length,
+                            "depth": depth,
+                            "accuracy": None,
+                            "n_trials": len(keys),
+                            "error": str(err),
+                        }
+                    )
+                    continue
                 rows.append(
                     {
                         "length": length,

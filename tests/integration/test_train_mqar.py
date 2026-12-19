@@ -55,6 +55,11 @@ def test_mha_learns_mqar(tmp_path: Path) -> None:
     pairs) reached only about 0.5 within 600 steps (0.56 after 1500), and 0.9 was out of reach,
     so the problem was made smaller instead. This size reached 0.90 to 0.94 on seeds 0 to 3;
     the threshold of 0.8 leaves room for platform differences while staying far above chance.
+
+    The seed is pinned to the shipped config's (0): other seeds are less reliable at this size
+    (two of ten other seeds fell below 0.8 in review). A failure after a change to the order in
+    which random numbers are drawn (initialisation order, a new parameter, ``make_mqar``
+    internals) therefore means this test needs re-tuning, not that training regressed.
     """
     cfg = _config(
         tmp_path,
