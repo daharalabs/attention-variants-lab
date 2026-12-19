@@ -16,8 +16,9 @@ What the results JSON records (see :mod:`attnlab.train.results`):
   before the weights changed), ``lr`` is that update's learning rate and ``val_loss`` is the
   validation loss after the update.
 * Before each update the loop calls ``set_dense_warmup(update < train.indexer_warmup_steps)`` on
-  every module that defines it (DeepSeek sparse attention's indexer warm-up); validation runs
-  in whichever mode the last update used.
+  every module that defines it (DeepSeek sparse attention's indexer warm-up), and warns once at
+  the start if ``indexer_warmup_steps > 0`` but no module defines it; validation runs in
+  whichever mode the last update used.
 * ``train_loss`` is the cross-entropy only; the auxiliary loss is optimised but not reported,
   so runs with and without one stay comparable.
 * ``train_tokens_per_s`` divides the tokens trained on by the wall time spent training,
@@ -30,6 +31,7 @@ import copy
 import logging
 import math
 import time
+import warnings
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -163,6 +165,16 @@ def train(cfg: RunConfig) -> Path:
     final_val_loss = float("nan")
     if device.type == "cuda":
         torch.cuda.reset_peak_memory_stats(device)
+
+    if t.indexer_warmup_steps > 0 and not any(
+        callable(getattr(m, "set_dense_warmup", None)) for m in model.modules()
+    ):
+        warnings.warn(
+            f"train.indexer_warmup_steps={t.indexer_warmup_steps} has no effect: no module of "
+            f"mixer {cfg.model.mixer!r} defines set_dense_warmup (only DeepSeek sparse "
+            "attention does)",
+            stacklevel=2,
+        )
 
     log.info(
         "run %s/%s on %s, %s",
