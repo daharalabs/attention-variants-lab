@@ -155,10 +155,37 @@ def test_function_asks_for_one_h100_and_the_volume(modal_train: types.ModuleType
     assert isinstance(volume, FakeVolume)
     assert volume is modal_train.volume
     assert volume.name == "attnlab"
+    assert modal_train.APP_NAME == "attnlab" and modal_train.GPU == "H100"
+
+
+def test_training_is_bounded_to_90_minutes_and_two_retries(modal_train: types.ModuleType) -> None:
+    options = _remote(modal_train).options
+    assert options["timeout"] == 90 * 60
     assert isinstance(options["retries"], FakeRetries)
     assert options["retries"].kwargs == {"max_retries": 2, "initial_delay": 10.0}
-    assert options["timeout"] == 4 * 3600
-    assert modal_train.APP_NAME == "attnlab" and modal_train.GPU == "H100"
+
+
+def test_calibration_is_its_own_function_with_30_minutes_and_no_retry(
+    modal_train: types.ModuleType,
+) -> None:
+    calibrate = modal_train.calibrate_remote
+    assert calibrate is not modal_train.train_remote
+    options = calibrate.options
+    assert options["timeout"] == 30 * 60
+    assert options["retries"] == 0
+    assert options["gpu"] == "H100"
+    assert options["volumes"] == {"/vol": modal_train.volume}
+
+
+def test_worst_case_cost_of_a_launch_is_stated(modal_train: types.ModuleType) -> None:
+    train, calibrate = _remote(modal_train).options, modal_train.calibrate_remote.options
+    train_usd = modal_train.worst_case_usd(train["timeout"], train["retries"].kwargs["max_retries"])
+    calibrate_usd = modal_train.worst_case_usd(calibrate["timeout"], calibrate["retries"])
+    assert train_usd == pytest.approx(3 * 5400 * 0.001192)  # 4.5 h, about 19.3 USD
+    assert calibrate_usd == pytest.approx(1800 * 0.001192)  # 0.5 h, about 2.1 USD
+    assert 19.3 < train_usd < 19.4 and 2.1 < calibrate_usd < 2.2
+    for text in ("4.5 h", "19.3 USD", "2.1 USD"):
+        assert text in (modal_train.__doc__ or "")
 
 
 def test_image_installs_the_locked_dependencies_and_the_package(
@@ -262,6 +289,9 @@ def test_calibrate_reports_throughput_and_cost(
         calibrate_steps=8,
         token_budget=1_000_000,
     )
+    assert len(modal_train.calibrate_remote.remote_calls) == 1
+    assert _remote(modal_train).remote_calls == []  # the calibration is never the training function
+    assert report["mixer"] == "mha"
     assert report["tokens_per_s"] > 0
     assert report["projected"]["token_budget"] == 1_000_000
     assert report["projected"]["usd"] == pytest.approx(
@@ -269,7 +299,13 @@ def test_calibrate_reports_throughput_and_cost(
     )
     assert report["softmax_impls"] == ["reference"]
     assert report["device_name"] is None  # the cpu stand-in
-    assert report["excludes"] == ["container start-up", "evaluation", "checkpointing"]
+    assert report["excludes"] == [
+        "container start-up",
+        "evaluation",
+        "checkpointing",
+        "retries",
+        "CPU/memory charges",
+    ]
     # a calibration never lands where a table generator reads results/<experiment>/*.json
     written = tmp_path / "results" / "_calibration" / "smoke" / "smoke_calibrate.json"
     assert not (tmp_path / "results" / "smoke").exists()
@@ -282,6 +318,14 @@ def test_calibrate_reports_throughput_and_cost(
     assert obj["config"]["train"]["max_steps"] == 8
     assert obj["config"]["train"]["checkpoint_every"] == 0
     assert [h["step"] for h in obj["metrics"]["history"]] == [0, 2, 4, 6, 8]
+
+
+def test_calibration_budget_defaults_to_the_configs_own(
+    modal_train: types.ModuleType, tmp_path: Path
+) -> None:
+    # smoke.yaml: 40 updates x 1 micro-batch x 8 sequences x 64 tokens, not the shortened run's 8
+    report = _launch(modal_train, tmp_path, overrides="", calibrate=True, calibrate_steps=8)
+    assert report["projected"]["token_budget"] == 40 * 8 * 64
 
 
 def test_dirty_tree_is_refused(
@@ -316,6 +360,26 @@ def test_config_error_raises_before_the_remote_call(
     assert _remote(modal_train).remote_calls == []
 
 
+@pytest.mark.parametrize("every", [0, 40, 500])
+def test_a_run_without_a_periodic_checkpoint_is_refused(
+    modal_train: types.ModuleType, tmp_path: Path, every: int
+) -> None:
+    """With nothing to resume from, a retry would restart at step 0 and be paid for again."""
+    with pytest.raises(ValueError, match=r"train\.checkpoint_every"):
+        _launch(
+            modal_train, tmp_path, overrides=f"train.max_steps=40 train.checkpoint_every={every}"
+        )
+    assert _remote(modal_train).remote_calls == []
+    assert modal_train.calibrate_remote.remote_calls == []
+
+
+def test_the_calibration_may_skip_periodic_checkpoints(
+    modal_train: types.ModuleType, tmp_path: Path
+) -> None:
+    _launch(modal_train, tmp_path, overrides="", calibrate=True, calibrate_steps=8)
+    assert len(modal_train.calibrate_remote.remote_calls) == 1
+
+
 def test_local_init_from_is_refused(modal_train: types.ModuleType, tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="/vol"):
         _launch(modal_train, tmp_path, overrides="init_from=checkpoints/x.pt")
@@ -324,7 +388,7 @@ def test_local_init_from_is_refused(modal_train: types.ModuleType, tmp_path: Pat
     assert _remote(modal_train).remote_calls == []
     # a path on the volume passes the local check (the remote run then needs the file to exist)
     ok = f"init_from={modal_train.MOUNT}/checkpoints/x.pt"
-    cfg = modal_train.check_launch(SMOKE, [ok], str(tmp_path))
+    cfg = modal_train.check_launch(SMOKE, [ok, "train.checkpoint_every=10"], str(tmp_path))
     assert cfg.init_from == f"{modal_train.MOUNT}/checkpoints/x.pt"
 
 

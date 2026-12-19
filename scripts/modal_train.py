@@ -22,6 +22,19 @@ run refuses a config that differs from its checkpoint's; the commit is passed in
 container has no ``.git``. The volume is committed after every checkpoint and at the end, so
 what a retry finds is what the last attempt saved.
 
+Worst-case cost. A function bills until its attempt ends, and a timed-out attempt is retried
+(assuming Modal retries a timeout, as it does any failure), so one launch costs at most
+``(1 + retries) x timeout x $/s`` at 0.001192 USD per second:
+
+* training (``train_remote``): 3 x 90 min = 4.5 h, about 19.3 USD;
+* calibration (``calibrate_remote``): 1 x 30 min = 0.5 h, about 2.1 USD (no retries).
+
+These are ceilings for a hung or crashed run, not estimates; a healthy E1 run is far below
+them. Calibrate each mixer family separately (the figure is for one mixer's kernels), and
+remember the projection leaves out start-up, evaluation, checkpointing, retries and Modal's CPU
+and memory charges. A launch is refused before any GPU starts, but ``modal run`` itself builds
+the (CPU) image and creates the volume before ``main`` runs.
+
 Failures. A retry only helps when the failure came from the machine (a preemption, an
 out-of-memory kill, a network error): those propagate out of ``train_remote`` and Modal retries
 them. Failures a retry cannot fix are caught in ``train_remote`` and returned as data instead,
@@ -58,6 +71,9 @@ Rules.
 * Never set a mixer ``impl`` (``--overrides model.impl=...``) for a throughput comparison: every
   softmax-family arm runs ``impl=reference`` so the speed columns compare the same softmax. The
   result records ``metrics.softmax_impls`` and the calibration report repeats it.
+* A real run needs ``train.checkpoint_every`` between 1 and ``max_steps - 1`` (the launcher
+  refuses otherwise): with no periodic checkpoint a retry would restart at step 0 and bill the
+  run again. A calibration sets it to 0 on purpose, since it is short and never retried.
 * Remote paths win: ``data.data_dir``, ``results_dir``, ``checkpoint_dir``, ``resume_from`` and
   ``train.device`` are set last and replace whatever was passed for them.
 * ``--allow-dirty`` runs an uncommitted tree anyway (for a smoke test only); the result then
@@ -77,6 +93,7 @@ from typing import Any
 import modal
 
 from attnlab.train.calibrate import (
+    MODAL_H100_USD_PER_S,
     calibration_overrides,
     project_cost,
     steady_tokens_per_s,
@@ -90,6 +107,10 @@ VOLUME_NAME = "attnlab"
 MOUNT = "/vol"
 GPU = "H100"  # the GPU the price in attnlab.train.calibrate is for
 REMOTE_DEVICE = "cuda"
+TRAIN_TIMEOUT_S = 90 * 60  # one attempt of a training run (an E1 run is minutes to under an hour)
+TRAIN_RETRIES = 2
+CALIBRATE_TIMEOUT_S = 30 * 60  # one attempt of a calibration (about 200 steps)
+CALIBRATE_RETRIES = 0
 CALIBRATION_DIR = "_calibration"  # under results/: never globbed by results/<experiment>/*.json
 
 app = modal.App(APP_NAME)
@@ -101,6 +122,21 @@ image = (
     .uv_sync(extra_options="--no-dev")
     .add_local_python_source("attnlab")
 )
+
+
+# What the projected cost leaves out: it is training time at the H100 rate, nothing else.
+EXCLUDES = [
+    "container start-up",
+    "evaluation",
+    "checkpointing",
+    "retries",
+    "CPU/memory charges",
+]
+
+
+def worst_case_usd(timeout_s: int, retries: int) -> float:
+    """The most one launch can bill: every attempt (1 + ``retries``) running to its timeout."""
+    return (1 + retries) * timeout_s * MODAL_H100_USD_PER_S
 
 
 def remote_overrides(data: str, mount: str = MOUNT) -> list[str]:
@@ -120,14 +156,7 @@ def remote_overrides(data: str, mount: str = MOUNT) -> list[str]:
     ]
 
 
-@app.function(
-    image=image,
-    gpu=GPU,
-    volumes={MOUNT: volume},
-    timeout=4 * 3600,
-    retries=modal.Retries(max_retries=2, initial_delay=10.0),
-)
-def train_remote(config_yaml: str, overrides: list[str], git: dict[str, Any]) -> dict[str, Any]:
+def _run(config_yaml: str, overrides: list[str], git: dict[str, Any]) -> dict[str, Any]:
     """Train the run ``config_yaml`` + ``overrides`` describe and return its result JSON.
 
     ``git`` is the commit the launcher read; the container has no ``.git``. The volume is
@@ -163,6 +192,30 @@ def train_remote(config_yaml: str, overrides: list[str], git: dict[str, Any]) ->
     return obj
 
 
+@app.function(
+    image=image,
+    gpu=GPU,
+    volumes={MOUNT: volume},
+    timeout=TRAIN_TIMEOUT_S,
+    retries=modal.Retries(max_retries=TRAIN_RETRIES, initial_delay=10.0),
+)
+def train_remote(config_yaml: str, overrides: list[str], git: dict[str, Any]) -> dict[str, Any]:
+    """The training run on one H100: up to ``1 + TRAIN_RETRIES`` attempts of ``TRAIN_TIMEOUT_S``."""
+    return _run(config_yaml, overrides, git)
+
+
+@app.function(
+    image=image,
+    gpu=GPU,
+    volumes={MOUNT: volume},
+    timeout=CALIBRATE_TIMEOUT_S,
+    retries=CALIBRATE_RETRIES,
+)
+def calibrate_remote(config_yaml: str, overrides: list[str], git: dict[str, Any]) -> dict[str, Any]:
+    """The calibration run: one attempt of at most ``CALIBRATE_TIMEOUT_S``, never retried."""
+    return _run(config_yaml, overrides, git)
+
+
 def _failed(exc: Exception, step: int | None) -> dict[str, Any]:
     """The structured failure :func:`train_remote` returns for an error a retry cannot fix."""
     return {"status": "failed", "reason": f"{type(exc).__name__}: {exc}", "step": step}
@@ -186,14 +239,24 @@ def check_launch(
 
     ``load_config`` raises ``ValueError`` for an unknown key, a wrong type or a missing
     required key; ``init_from`` must be a path on the volume (a local checkpoint does not exist
-    in the container); and the local result file must not exist yet, so the run is not paid
-    for only to be refused when its result comes back.
+    in the container); a real run needs ``train.checkpoint_every`` between 1 and
+    ``max_steps - 1`` (without periodic checkpoints a retry restarts from step 0; a calibration
+    is exempt); and the local result file must not exist yet, so the run is not paid for only
+    to be refused when its result comes back.
     """
     cfg = load_config(Path(config), overrides)
     if cfg.init_from is not None and not _on_volume(cfg.init_from):
         raise ValueError(
             f"init_from={cfg.init_from!r} is not on the volume: the remote run cannot see local "
             f"files. Upload the checkpoint to the volume and pass a path under {MOUNT}/"
+        )
+    every, steps = cfg.train.checkpoint_every, cfg.train.max_steps
+    if not calibrate and (every == 0 or every >= steps):
+        raise ValueError(
+            f"train.checkpoint_every={every} with train.max_steps={steps} writes no periodic "
+            "checkpoint, so a retry after a preemption or timeout would restart at step 0 and "
+            "pay for the run again (up to 3 times). Set train.checkpoint_every between 1 and "
+            f"{steps - 1}"
         )
     target = _local_result(cfg, results_root, calibrate)
     if target.exists():
@@ -211,7 +274,7 @@ def main(
     data: str = "fineweb_edu_100M",
     calibrate: bool = False,
     calibrate_steps: int = 200,
-    token_budget: int = 100_000_000,
+    token_budget: int = 0,
     allow_dirty: bool = False,
     results_root: str = ".",
 ) -> dict[str, Any]:
@@ -220,9 +283,12 @@ def main(
     ``overrides`` is a space-separated list of ``dotted.key=value`` config overrides. With
     ``calibrate`` the run is shortened to ``calibrate_steps`` updates and renamed
     ``<run>_calibrate``, and the return value is a report: steady tokens per second, the
-    projected training cost of ``token_budget`` tokens, the softmax implementations and the
-    GPU's name. The projection covers training time only; container start-up, evaluation and
-    checkpointing are not in it.
+    projected training cost of ``token_budget`` tokens (``0``, the default, means the config's
+    own budget: ``max_steps`` x tokens per update), the mixer, the softmax implementations and
+    the GPU's name. The projection covers training time only; start-up, evaluation,
+    checkpointing, retries and Modal's CPU and memory charges are not in it. It prices the one
+    mixer the config names: a recurrent arm runs slower pure-PyTorch kernels, so calibrate each
+    mixer family separately before pricing a sweep.
     """
     config_yaml = Path(config).read_text(encoding="utf-8")
     git = git_info()
@@ -235,15 +301,16 @@ def main(
         )
 
     chosen = overrides.split()
+    base = load_config(Path(config), chosen)  # the run as asked for, before any calibration edit
     if calibrate:
-        run = load_config(Path(config), chosen).run
-        chosen += calibration_overrides(run, calibrate_steps)
+        chosen += calibration_overrides(base.run, calibrate_steps)
     chosen += remote_overrides(data, MOUNT)  # last, so the remote paths win
     if calibrate:  # a calibration's result stays out of results/<experiment>/ on the volume too
         chosen.append(f"results_dir={MOUNT}/results/{CALIBRATION_DIR}")
     cfg = check_launch(config, chosen, results_root, calibrate)
 
-    result = train_remote.remote(config_yaml, chosen, git)
+    remote = calibrate_remote if calibrate else train_remote
+    result = remote.remote(config_yaml, chosen, git)
 
     if result.get("status") == "failed":
         step = result["step"]
@@ -265,12 +332,17 @@ def main(
     if not calibrate:
         return saved
     tokens_per_s = steady_tokens_per_s(result, skip_steps=calibrate_steps // 4)
+    if token_budget <= 0:  # the config's own budget, from the run as asked for (not shortened)
+        token_budget = (
+            base.train.max_steps * base.train.grad_accum * base.data.batch_size * base.data.seq_len
+        )
     report = {
+        "mixer": base.model.mixer,  # the throughput is this mixer's only
         "tokens_per_s": tokens_per_s,
         "projected": asdict(project_cost(token_budget, tokens_per_s)),
         "softmax_impls": result["metrics"]["softmax_impls"],
         "device_name": result["metrics"]["device_name"],
-        "excludes": ["container start-up", "evaluation", "checkpointing"],
+        "excludes": EXCLUDES,
     }
     print(json.dumps(report, indent=2))
     return report
