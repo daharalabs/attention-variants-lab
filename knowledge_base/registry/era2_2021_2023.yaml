@@ -39,12 +39,11 @@
   authors_short: Jianlin Su, Yu Lu, Shengfeng Pan et al.
   arxiv_v1_date: 2021-04-20
   launch_date: 2021-03-23
-  date_source: 'GitHub API: ZhuiyiTechnology/roformer README commit 2f93b7c, 2021-03-23T13:27:58Z (first public RoPE description, links original Chinese blog kexue.fm/archives/8265); arXiv v1 2021-04-20'
+  date_source: 'Wayback Machine snapshot 2021-04-17T23:37:03Z of Jianlin Su''s blog post kexue.fm/archives/8265 (https://web.archive.org/web/20210417233703id_/https://kexue.fm/archives/8265, fetched 2026-12-19T05:57Z): byline 2021-03-23, citation line "Mar. 23, 2021", first reader comments dated March 23rd, 2021. Same day: GitHub API ZhuiyiTechnology/roformer README commit 2f93b7c, 2021-03-23T13:27:58Z. arXiv v1 2021-04-20'
   primary_url: https://arxiv.org/abs/2104.09864
   pdf_cached: true
-  date_verified: false
-  date_note: launch_date is an upper bound verified through GitHub (repo created 2021-03-22; README first describes RoPE on 2021-03-23). The original blog post by Jianlin Su (kexue.fm/archives/8265, cited
-    by the README) is probably the same day or earlier but kexue.fm returns 403 to automated clients, so its date could not be confirmed.
+  date_verified: true
+  date_note: 'Verified from the Wayback snapshot of the blog post (the live site returns 403 to automated clients): the page shows publication date 2021-03-23, and the GitHub README commit that first describes RoPE is the same day. The snapshot is the earliest capture of the page, taken 2021-04-17; the date therefore rests on the post''s own byline, not on an independent first capture.'
   first_appearance_note: RoPE appeared in a Chinese blog post by Jianlin Su (kexue.fm/archives/8265) and a GitHub release before the arXiv paper (2021-04-20). The ALiBi paper (p. 4) says RoPE was popularised
     by GPT-J.
   venue: null
@@ -439,14 +438,13 @@
   first_author: Chen
   authors_short: Shouyuan Chen, Sherman Wong, Liangjian Chen, Yuandong Tian
   arxiv_v1_date: 2023-06-27
-  launch_date: 2023-06-27
-  date_source: arXiv API <published> (export.arxiv.org/api/query?id_list=2306.15595)
+  launch_date: 2023-06-21
+  date_source: 'Reddit post r/LocalLLaMA id 14fgjqj (link post to kaiokendev.github.io/til#extending-context-to-8k), created_utc 1687374898 (2023-06-21T19:14:58Z), read from an archive mirror of Reddit''s API object (Arctic Shift, https://arctic-shift.photon-reddit.com/api/posts/ids?ids=14fgjqj, fetched 2026-12-19T05:55Z). The linked blog entry already appears in the Wayback snapshot of 2023-06-21T07:12:10Z (https://web.archive.org/web/20230621071210id_/https://kaiokendev.github.io/til) and describes linear RoPE position scaling (t *= 1/4). Paper: arXiv API <published> 2023-06-27 (export.arxiv.org/api/query?id_list=2306.15595)'
   primary_url: https://arxiv.org/abs/2306.15595
   pdf_cached: true
   date_verified: true
-  date_note: launch_date kept at the arXiv date; the earlier kaiokendev date is not machine-verified.
-  first_appearance_note: kaiokendev's SuperHOT blog entry 'Extending Context to 8K' (changelog date 6/20/23, read through a page summariser) and a Reddit post (r/LocalLLaMA 14fgjqj, date not fetched) did
-    the same linear scaling of RoPE positions about a week earlier; the PI paper acknowledges the SuperHOT blog as concurrent work (p. 3).
+  date_note: 'launch_date is the earliest public description of linear position scaling of RoPE, kaiokendev''s blog entry as shared on Reddit on 2023-06-21 (timestamp read from an archive mirror, not from reddit.com). The blog''s own changelog says "Added Extending Context (6/20/23)"; no capture earlier than 2023-06-21T07:12:10Z was found, so 2023-06-21 is the conservative date. The paper (2023-06-27) is the first analysis and the source of the fine-tuning recipe.'
+  first_appearance_note: 'kaiokendev''s SuperHOT blog entry "Extending Context to 8K" (shared on r/LocalLLaMA 14fgjqj on 2023-06-21) first applied linear scaling of RoPE positions: scaling the position index by 1/4 so that position 2048 looks like 512, with a short fine-tune. The PI paper (2023-06-27) gives the theory and the systematic evaluation, and acknowledges the SuperHOT blog as concurrent work (p. 3). HF transformers PR 24653 credits linear scaling to kaiokendev.'
   venue: null
   in_course_minimum: false
   problem_at_the_time: LLaMA was stuck at 2048 tokens; RoPE models give perplexity above 1000 past the trained window and direct fine-tuning adapts very slowly.
@@ -497,13 +495,12 @@
   first_author: emozilla
   authors_short: emozilla (Reddit user)
   arxiv_v1_date: null
-  launch_date: 2023-07-04
-  date_source: Reddit post r/LocalLLaMA id 14mrgpr (URL from YaRN reference list); exact timestamp not obtained. Bounded between 2023-06-29 (thread id sorts after bloc97's 14lz7j5) and 2023-07-04 (HF transformers
-    PR 24653 cites it)
+  launch_date: 2023-06-30
+  date_source: Reddit post r/LocalLLaMA id 14mrgpr, created_utc 1688103246 (2023-06-30T05:34:06Z), read from an archive mirror of Reddit's API object (Arctic Shift, https://arctic-shift.photon-reddit.com/api/posts/ids?ids=14mrgpr, fetched 2026-12-19T05:55Z); reddit.com blocks automated clients
   primary_url: https://www.reddit.com/r/LocalLLaMA/comments/14mrgpr/dynamically_scaled_rope_further_increases/
   pdf_cached: false
-  date_verified: false
-  date_note: launch_date is the upper bound 2023-07-04, not the post date. Reddit blocked direct fetch and an archive lookup was declined by the environment's permission check, so the exact date is unconfirmed.
+  date_verified: true
+  date_note: 'Timestamp read from an archive mirror, not from reddit.com directly (same caveat as the NTK-aware entry). Cross-checks: the post sorts after bloc97''s 14lz7j5 (2023-06-29T08:21:29Z) and HF transformers PR 24653 (opened 2023-07-04T17:36:12Z, GitHub API) links the thread.'
   first_appearance_note: Introduced as a Reddit post; formalised in YaRN Sec. 3.4 as 'Dynamic Scaling' (s = max(1, l'/L)).
   venue: null
   in_course_minimum: false

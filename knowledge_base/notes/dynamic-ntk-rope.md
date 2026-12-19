@@ -1,7 +1,7 @@
 # Dynamic NTK / Dynamically Scaled RoPE (a Reddit post, not a paper)
 
 ## Citation
-emozilla. "Dynamically Scaled RoPE further increases performance of long context LLaMA with zero fine-tuning." r/LocalLLaMA, post id 14mrgpr, URL https://www.reddit.com/r/LocalLLaMA/comments/14mrgpr/dynamically_scaled_rope_further_increases/ (the URL and title come from YaRN's reference list, p. 11). Exact timestamp NOT verified. Bounds: the thread id sorts after bloc97's 14lz7j5 (created 2023-06-29T08:21:29Z), and Hugging Face transformers PR #24653, opened 2023-07-04T17:36:12Z, already cites it. So it was posted between 2023-06-29 and 2023-07-04. Formal write-up: YaRN arXiv:2309.00071, Sec. 3.4 (p. 6).
+emozilla. "Dynamically Scaled RoPE further increases performance of long context LLaMA with zero fine-tuning." r/LocalLLaMA, post id 14mrgpr, URL https://www.reddit.com/r/LocalLLaMA/comments/14mrgpr/dynamically_scaled_rope_further_increases/ (the URL and title come from YaRN's reference list, p. 11). Created 2023-06-30T05:34:06Z (Reddit `created_utc` 1688103246, read from the Arctic Shift archive mirror of Reddit's API object, not from reddit.com; the same caveat as the NTK-aware entry). It sorts after bloc97's 14lz7j5 (2023-06-29T08:21:29Z), and Hugging Face transformers PR #24653, opened 2023-07-04T17:36:12Z, already cites it. Formal write-up: YaRN arXiv:2309.00071, Sec. 3.4 (p. 6).
 
 ## The problem at that moment
 A fixed scale `s` has two failure modes (YaRN p. 6): quality drops below the trained length L (all positions are already squeezed) and breaks abruptly past L'. NTK-aware scaling needed you to pick a target in advance.

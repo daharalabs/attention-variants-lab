@@ -3,7 +3,7 @@
 Page numbers below are PDF page numbers of arXiv v5 of 2405.04434.
 
 ## Citation
-DeepSeek-AI. "DeepSeek-V2: A Strong, Economical, and Efficient Mixture-of-Experts Language Model." arXiv:2405.04434, v1 submitted 2024-05-07 (arXiv API). The public GitHub repo carries `deepseek-v2-tech-report.pdf` from a commit dated 2024-05-06T13:24Z, so launch_date is 2024-05-06. Venue: none confirmed.
+DeepSeek-AI. "DeepSeek-V2: A Strong, Economical, and Efficient Mixture-of-Experts Language Model." arXiv:2405.04434, v1 submitted 2024-05-07 (arXiv API). The public GitHub repo carries `deepseek-v2-tech-report.pdf` and the Wayback Machine captured the repo (2024-05-06T17:03:59Z) and the Hugging Face model page (17:06:05Z) with the report and the MLA description on 2024-05-06, so launch_date is 2024-05-06. The commit that added the PDF is titled "chore: rebase commits" (committer date 2024-05-06T13:24:35Z), so only the day, not the hour, is claimed. Venue: none confirmed.
 
 ## The problem at that moment
 MHA stores `2 n_h d_h l` cache elements per token; at long context and large batch, decode is bound by cache size. MQA and GQA shrink the cache but the paper says their quality does not match MHA (ablation in App. D.1) (p. 6).
