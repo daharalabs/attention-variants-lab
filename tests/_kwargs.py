@@ -41,7 +41,7 @@ MIXER_TEST_KWARGS: dict[str, dict[str, Any]] = {
         "compress_block": 4,
         "compress_stride": 2,
         "select_block": 4,
-        "n_select": 2,
+        "n_select": 4,
         "window": 4,
     },
     "csa": {"compress_ratio": 4, "indexer_heads": 2, "indexer_dim": 8, "top_k": 2, "window": 4},
