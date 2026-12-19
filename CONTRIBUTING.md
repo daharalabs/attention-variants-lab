@@ -58,19 +58,46 @@ short context`, `docs: link the original RoPE paper`. Keep commits small and foc
 
 ## How a new variant ships
 
-A variant is not merged until all of these are present:
+A variant is not merged until every item below is done. CI fails on the ones marked (CI).
 
-1. **Reference implementation.** A readable, from-scratch `torch.nn.Module` in
-   `src/attnlab/attention/` (or `positional/`) that shares the common forward signature.
-2. **Equivalence test.** A test that checks it against an independent reference: a naive loop,
-   a special case that must reduce to an earlier variant (for example GQA with one group per
-   head equals MHA), or the official implementation where one exists. Use tight tolerances and
-   test causal masking and gradients.
-3. **Entry with a verified primary-source date.** Link the original paper, release note or
-   repository, and record the date it first appeared. Do not cite a secondary summary for a
-   date. If you cannot verify it yet, open the entry with the `needs-verification` label.
-4. **Docs and changelog.** A short docstring on what problem the variant answered and what cost
-   it introduced, plus a line under `[Unreleased]` in `CHANGELOG.md`.
+1. **Implement and register it.** A readable, from-scratch module in `src/attnlab/attention/`
+   (a token mixer) or `src/attnlab/positional/` (a positional scheme).
+   - A mixer decorates its class with `@register_mixer("name")`. If it is a softmax variant,
+     subclass `MHA` and override only the hooks it changes (the table in the `mha.py` module
+     docstring says which hooks exist and what uses them); otherwise subclass `Mixer` and
+     follow the standalone-mixer contract in the `base.py` docstring (`W_o`, `aux_loss` reset,
+     `cache_bytes`, `init_cache`, `accepts`).
+   - A positional scheme decorates its class with `@register_positional("name")`.
+2. **Import it.** Add the module to the import list in `src/attnlab/attention/__init__.py` or
+   `src/attnlab/positional/__init__.py`, which is what registers it, and list it in that
+   package's docstring.
+3. **Opt in to the contract tests (CI).** Add an entry to `MIXER_TEST_KWARGS`
+   (mixers) or `POSITIONAL_TEST_KWARGS` (schemes) in `tests/_kwargs.py`, with small values so
+   windows, chunks and blocks are crossed by the 13-token test sequences. The shared contract
+   suites (shapes, causality, cached decode against a full forward, cache bytes, bf16,
+   gradients) then run on it automatically, and fail until the entry exists.
+4. **Equivalence test.** A test that checks it against an independent reference: a naive loop
+   of the paper's formula, a special case that must reduce to an earlier variant (for example
+   GQA with one group per head equals MHA), or the official implementation where one exists.
+   Use tight tolerances.
+5. **Golden output (mixers, CI).** Run `uv run python scripts/make_goldens.py <name>` and
+   commit `tests/regression/golden/<name>.pt`. The commit message says why the numbers are what
+   they are; a golden is never refreshed to make a test pass.
+6. **Knowledge-base entry (CI).** Add the entry to the registry YAML of its era in
+   `knowledge_base/registry/` with a primary-source launch date you verified yourself (link the
+   original paper, release note or repository; never cite a secondary summary for a date; if you
+   cannot verify it yet, mark the entry unverified), write `knowledge_base/notes/<slug>.md`, and
+   run `uv run python scripts/build_kb_index.py`. CI checks that the index is current.
+7. **Changelog.** One line under `[Unreleased]` in `CHANGELOG.md`.
+8. **Docstring.** The module docstring states, in this order:
+   - the problem the mechanism answered;
+   - the cost it introduced;
+   - the knowledge-base note (`knowledge_base/notes/<slug>.md`);
+   - the primary source (authors, title, arXiv id or URL);
+   - which choices follow the paper and which are this reference's own (sizes, defaults,
+     anything the paper leaves open), and what is not reproduced.
+
+   Do not type launch dates into code; the registry holds them.
 
 Open a [variant proposal](.github/ISSUE_TEMPLATE/variant_proposal.yml) first if you are unsure
 whether something belongs.
