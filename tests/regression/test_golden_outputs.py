@@ -15,6 +15,7 @@ import torch
 from torch.testing import assert_close
 
 from _kwargs import DEFAULT_GOLDEN_ATOL, GOLDEN_ATOL, MIXER_TEST_KWARGS, build_golden_mixer
+from attnlab.attention.registry import mixer_names
 
 pytestmark = pytest.mark.regression
 
@@ -43,3 +44,8 @@ def test_golden_files_are_small() -> None:
     sizes = {p.name: p.stat().st_size for p in GOLDEN_DIR.glob("*.pt")}
     too_big = {name: size for name, size in sizes.items() if size >= MAX_GOLDEN_BYTES}
     assert not too_big, f"golden files must stay under {MAX_GOLDEN_BYTES} bytes: {too_big}"
+
+
+def test_every_golden_file_belongs_to_a_registered_mixer() -> None:
+    orphans = {p.stem for p in GOLDEN_DIR.glob("*.pt")} - set(mixer_names())
+    assert not orphans, f"golden files for mixers that are not registered: {sorted(orphans)}"
