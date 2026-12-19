@@ -84,7 +84,9 @@ def softmax_attention(
             ``sink_logit`` and ``return_weights``; fully masked rows are zeroed after the call).
 
     Query head ``h`` reads KV head ``h // (H // H_kv)``. A row with no allowed key outputs
-    exactly zero (no NaN, finite gradients). Softmax runs in at least float32.
+    exactly zero (no NaN, finite gradients); the tests check this for both implementations on
+    CPU, and ``impl="sdpa"`` on CUDA is not verified yet. With ``impl="reference"`` the softmax
+    runs in at least float32; the fused kernel picks its own accumulation precision.
     """
     n_heads, n_kv_heads = q.shape[1], k.shape[1]
     if n_heads % n_kv_heads != 0:
