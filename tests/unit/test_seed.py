@@ -75,7 +75,23 @@ def test_out_of_range_seed_raises(bad: int) -> None:
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("bad", [1.5, "7", None, True])
+@pytest.mark.parametrize("dtype", [np.int32, np.int64, np.uint32, np.uint64])
+def test_numpy_integer_seed_matches_python_int(dtype: type) -> None:
+    set_seed(42)
+    expected = _draw()
+    set_seed(dtype(42))
+    assert _draw() == expected
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("bad", [np.int64(-1), np.int64(MAX_SEED + 1)])
+def test_out_of_range_numpy_seed_raises(bad: object) -> None:
+    with pytest.raises(ValueError, match="seed must be in"):
+        set_seed(bad)  # type: ignore[arg-type]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("bad", [1.5, np.float64(3.0), "7", None, True, np.bool_(True)])
 def test_non_int_seed_raises(bad: object) -> None:
     with pytest.raises(TypeError, match="seed must be an int"):
         set_seed(bad)  # type: ignore[arg-type]
