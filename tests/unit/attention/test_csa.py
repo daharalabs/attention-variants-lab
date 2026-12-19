@@ -431,6 +431,28 @@ def test_cache_layout_and_bytes(make_mixer: MakeMixer):
     assert cache.nbytes() == expected
 
 
+def test_cache_tensors_own_their_storage(make_mixer: MakeMixer):
+    """A cache holds no view of a larger buffer, so ``nbytes()`` is what is really kept."""
+    mixer = _csa(make_mixer("csa"))
+    x = _x(33)
+    cache = mixer.init_cache(2, torch.device("cpu"), torch.float64)
+    assert isinstance(cache, CompositeCache)
+
+    def check() -> None:
+        for name, part in cache.parts.items():
+            assert isinstance(part, KVCache | RingKVCache)
+            assert part.k is not None
+            held = part.k.numel() * part.k.element_size()
+            assert part.k.untyped_storage().nbytes() == held, f"{name} keeps a view"
+
+    with torch.no_grad():
+        mixer(x[:, :27], torch.arange(27), cache)  # a prefill longer than 2m - 1 and the window
+        check()
+        for t in range(27, 33):
+            mixer(x[:, t : t + 1], torch.tensor([t]), cache)
+            check()
+
+
 # --- construction -------------------------------------------------------------------------------
 
 

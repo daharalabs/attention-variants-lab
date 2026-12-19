@@ -44,13 +44,16 @@ Which choices are the paper's and which this reference's:
   keys (p. 10), the low-rank query latent shared by the indexer and the attention (eqs. 13,
   18), the ReLU-scored indexer with per-head weights (eqs. 15, 16), top-``k`` selection
   shared by every query head (eq. 17), one shared key/value head (multi-query attention, key
-  = value = entry), RMSNorm on queries and entries, partial RoPE with the inverse rotation on
-  the output, the sliding-window branch, the sink logit (eq. 27), ``m = 4`` (V4-Flash, p. 24).
-* This reference's: the sizes ``indexer_heads = 4``, ``indexer_dim = 32``, ``top_k = 16`` and
-  ``window = 64`` are the Flash values (64, 128, 512, 128) scaled down for a context of about
-  a thousand tokens; the entry width is ``c = cfg.head_dim``, the query latent ``2 * c`` (the
-  paper's 1024 = 2 * 512), the rotated slice ``rope_dim = 2 * max(1, c // 16)`` (the paper's
-  64 of 512).
+  = value = entry), RMSNorm on queries and compressed entries, partial RoPE with the
+  inverse rotation on the output, the sliding-window branch, the sink logit (eq. 27),
+  ``m = 4`` (V4-Flash, p. 24).
+* This reference's: the window entries are projected from the input by a separate ``W_KV``
+  (the paper does not say how they are made) and normalised by the same ``kv_norm`` as the
+  compressed entries (the paper names the norm for the compressed entries only). The sizes
+  ``indexer_heads = 4``, ``indexer_dim = 32``, ``top_k = 16`` and ``window = 64`` are the
+  Flash values (64, 128, 512, 128) scaled down for a context of about a thousand tokens; the
+  entry width is ``c = cfg.head_dim``, the query latent ``2 * c`` (the paper's 1024 =
+  2 * 512), the rotated slice ``rope_dim = 2 * max(1, c // 16)`` (the paper's 64 of 512).
   The window and the compressed entries share **one** softmax (plus the sink in the
   denominator); the paper describes the window as an extra branch whose entries are used
   "along with" the compressed ones and does not say how the two are merged. Entry ``i`` is
@@ -148,7 +151,9 @@ class Compressor(nn.Module):
         if n_total <= first:
             return x.new_zeros(B, 0, self.width)
         if start > max(m * (first - 1), 0):
-            raise ValueError(f"x starts at token {start}, after the {m * (first - 1)} entry needs")
+            raise ValueError(
+                f"x starts at token {start}, but entry {first} reads from token {m * (first - 1)}"
+            )
         entry = torch.arange(first, n_total, device=x.device)
         tok_a = entry[:, None] * m + torch.arange(m, device=x.device)  # [n, m] absolute tokens
         tok_b = tok_a - m  # the block before; negative for entry 0
@@ -342,7 +347,9 @@ class CSA(Mixer):
             start = pend.length - rows.shape[-2]
             comp_new = self._entries(self.kv_comp(rows, start=start, first=first), first)
             ik_new = self.idx_comp(rows.detach(), start=start, first=first)
-            pend.k = rows[:, -(2 * m - 1) :]  # only the last 2m - 1 rows can be needed again
+            # Only the last 2m - 1 rows can be needed again. Clone: a slice would keep the whole
+            # prefill buffer alive and make nbytes() under-report what the cache really holds.
+            pend.k = rows[:, -(2 * m - 1) :].clone()
             comp_all, _ = comp_c.append(comp_new, None)
             ik_all, _ = icomp_c.append(ik_new[:, None], None)
             ik = ik_all[:, 0]
