@@ -101,6 +101,19 @@ def test_gqa_without_grouping_is_rejected_loudly(tiny_mixer_cfg: MixerConfig):
         build_mixer("gqa", full, pos, 0)
 
 
+def test_default_rule_subclass_may_use_full_kv_heads(tiny_mixer_cfg: MixerConfig):
+    # Every MHA-derived mixer inherits the default "cfg" rule and must work with
+    # n_kv_heads == n_heads; only the registered GQA class demands grouping. The subclass is
+    # built directly, so nothing is registered and mixer_names() is unaffected.
+    class Derived(MHA):
+        pass
+
+    full = dataclasses.replace(tiny_mixer_cfg, n_kv_heads=4)
+    pos = NoPE(d_model=32, n_heads=4, head_dim=8, max_seq_len=64)
+    assert Derived(full, pos, 0).n_kv_heads == 4
+    assert GQA.require_grouping and not MHA.require_grouping
+
+
 def test_registered_names_and_classes():
     assert mixer_class("mha") is StandardMHA
     assert mixer_class("gqa") is GQA
