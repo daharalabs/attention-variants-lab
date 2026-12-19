@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -12,7 +13,7 @@ import torch
 from _naive import naive_selected_attention
 from attnlab.attention.base import Mixer
 from attnlab.attention.dsa import DSA
-from attnlab.train.config import load_config
+from attnlab.train.config import RunConfig, load_config
 from attnlab.train.loop import train
 
 pytestmark = pytest.mark.unit
@@ -286,20 +287,24 @@ def test_rejects_bad_arguments(make_mixer: MakeMixer, kwargs: dict[str, Any]):
         make_mixer("dsa", **kwargs)
 
 
-def test_train_loop_toggles_dense_warmup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    """With ``indexer_warmup_steps=3`` the loop warms up for updates 0-2, then goes sparse."""
-    cfg = load_config(
+def _loop_cfg(tmp_path: Path, mixer: str, warmup_steps: int, max_steps: int) -> RunConfig:
+    return load_config(
         ROOT / "configs" / "smoke.yaml",
         [
             f"data.data_dir={ROOT / 'tests' / 'fixtures' / 'tiny_corpus'}",
             f"results_dir={tmp_path / 'results'}",
             f"checkpoint_dir={tmp_path / 'checkpoints'}",
-            "model.mixer=dsa",
-            "train.max_steps=5",
-            "train.eval_every=5",
-            "train.indexer_warmup_steps=3",
+            f"model.mixer={mixer}",
+            f"train.max_steps={max_steps}",
+            f"train.eval_every={max_steps}",
+            f"train.indexer_warmup_steps={warmup_steps}",
         ],
     )
+
+
+def test_train_loop_toggles_dense_warmup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """With ``indexer_warmup_steps=3`` the loop warms up for updates 0-2, then goes sparse."""
+    cfg = _loop_cfg(tmp_path, "dsa", warmup_steps=3, max_steps=5)
     cfg.model.mixer_kwargs = {"top_k": 4, "indexer_heads": 2, "indexer_dim": 8}
     calls: list[bool] = []
     original = DSA.set_dense_warmup
@@ -313,3 +318,19 @@ def test_train_loop_toggles_dense_warmup(tmp_path: Path, monkeypatch: pytest.Mon
     n_layers = cfg.model.n_layers
     per_update = [calls[i * n_layers : (i + 1) * n_layers] for i in range(5)]
     assert per_update == [[True] * n_layers] * 3 + [[False] * n_layers] * 2
+
+
+def test_train_loop_warns_once_when_warmup_has_no_module_to_act_on(tmp_path: Path):
+    """``indexer_warmup_steps > 0`` with a mixer that has no ``set_dense_warmup`` does nothing."""
+    cfg = _loop_cfg(tmp_path, "mha", warmup_steps=2, max_steps=3)
+    with pytest.warns(UserWarning, match="indexer_warmup_steps") as record:
+        train(cfg)
+    assert len([w for w in record if "indexer_warmup_steps" in str(w.message)]) == 1
+
+
+def test_train_loop_does_not_warn_when_a_module_takes_the_warmup(tmp_path: Path):
+    cfg = _loop_cfg(tmp_path, "dsa", warmup_steps=1, max_steps=2)
+    cfg.model.mixer_kwargs = {"top_k": 4, "indexer_heads": 2, "indexer_dim": 8}
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message=".*indexer_warmup_steps.*")
+        train(cfg)
