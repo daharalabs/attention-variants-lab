@@ -14,6 +14,25 @@ and returned, which is what makes one-token-at-a-time decoding possible.
 Each mixer also reports how many bytes its cache needs for a given context length
 (:meth:`Mixer.cache_bytes`, analytical) so that tests can compare it with what was actually
 stored (:meth:`attnlab.attention.cache.Cache.nbytes`, measured).
+
+Writing a standalone mixer
+--------------------------
+
+A mixer that does not subclass :class:`attnlab.attention.mha.MHA` (MLA, NSA, CSA and the
+fixed-state family are standalone) must provide:
+
+* ``W_o``, its output projection, as an ``nn.Linear`` under exactly that name; the model scales
+  it at initialisation and refuses to build a mixer without it.
+* ``self.aux_loss = None`` at the start of every ``forward``, then a scalar tensor only if the
+  mixer has an auxiliary loss this step; a stale loss from an earlier call must never leak.
+* ``cache_bytes(context_len, dtype, batch)`` equal to the measured ``nbytes`` of the cache that
+  ``init_cache`` returns after that many tokens (the contract suite checks it for every mixer).
+* ``init_cache(batch, device, dtype)`` returning an empty cache of the matching kind.
+* ``accepts``, the positional kinds it applies itself (a recurrent mixer with no positions takes
+  only ``"none"``; one with rotary keys takes ``"none"`` and ``"rotary"``; the MHA family also
+  takes ``"bias"``), and ``cache_kind`` (``"kv"``, ``"state"`` or ``"mixed"``).
+* ``forward(x, positions, cache)`` returning ``(y, cache)``, with ``cache`` ``None`` in and out
+  when no caching was asked for.
 """
 
 from __future__ import annotations

@@ -22,6 +22,58 @@ subclass (sliding window, sparse patterns, gated attention and so on); it is not
 itself. By default the cache holds *rotated* keys, so decoding never re-rotates the past; a
 subclass that must re-index positions (StreamingLLM) sets ``cache_unrotated_keys`` instead.
 
+Extending ``MHA``
+-----------------
+
+A softmax-attention variant is a subclass that changes one or two of the hooks and flags below
+and inherits the rest of :meth:`MHA.forward` (projections, positional scheme, cache plumbing,
+``W_o``). Each hook has a default, so a subclass overrides only what it changes::
+
+    hook or option                  what it controls                          default
+    ------------------------------  ----------------------------------------  ------------------
+    _cache_step, init_cache,        what is cached and what the query reads   grow a KVCache
+      cache_bytes                   (override all three together)
+    _mask(q_pos, k_pos)             which keys a query may read, from         causal
+                                    positions alone; [Tq, Tk] or [H, Tq, Tk]
+    _refine_mask(q, keys, bias,     narrows that mask using the scores or     identity
+      mask, *, x, q_pos, cache)     learned parameters; may write its own
+                                    cache (DSA's indexer keys)
+    _rotation_positions +           the positions queries and keys rotate     true positions,
+      cache_unrotated_keys          with; the two change together (__init__   keys rotated
+                                    raises TypeError otherwise)               before caching
+    _attend + _softmax_scale        how q, keys and values become head        one softmax
+                                    outputs (not called under a "bias"        attention
+                                    positional scheme, which needs weights)
+    sink_logit, qk_norm,            constructor options of every MHA mixer    all off, scale 1.0,
+      logit_scale, impl,                                                      "reference"
+      output_gate
+    kv_heads_rule,                  how many key/value heads (mha, gqa, mqa)  "cfg", False
+      require_grouping
+
+Which mixer overrides what::
+
+    mixer                  overrides
+    ---------------------  -------------------------------------------------------------
+    sliding_window         _cache_step, init_cache, cache_bytes (a ring), _mask
+    sliding_window_sink    as sliding_window, with sink_logit switched on
+    streaming_sink         _cache_step, init_cache, cache_bytes, _mask,
+                           _rotation_positions, cache_unrotated_keys = True
+    sparse_strided,        _mask
+      sparse_fixed
+    topk                   _refine_mask (keeps each query's top-k causal scores)
+    moba                   _refine_mask (own block plus the best-scoring past blocks)
+    dsa                    _cache_step, init_cache, cache_bytes (KV cache plus an indexer
+                           key cache), _refine_mask (the lightning indexer; sets aux_loss)
+    diff                   _attend (two softmax maps, subtracted)
+    gated_attention        output_gate switched on (no override)
+
+Every subclass accepts ``**mha_kwargs`` and forwards them to :meth:`MHA.__init__`, so a new
+option added here reaches every subclass without editing each one; the registry-wide
+``logit_scale`` contract test relies on this. A subclass may fix an option (``gated_attention``
+turns ``output_gate`` on, ``sliding_window_sink`` turns ``sink_logit`` on) by setting it before
+forwarding. ``_refine_mask`` is the one hook that may write to the cache: DSA appends the new
+indexer keys to its own part of the :class:`~attnlab.attention.cache.CompositeCache` there.
+
 Knowledge-base notes: ``knowledge_base/notes/scaled-dot-product-mha.md``,
 ``knowledge_base/notes/mqa.md``, ``knowledge_base/notes/gqa.md``.
 Primary sources: Vaswani et al., "Attention Is All You Need", arXiv:1706.03762; Shazeer,
