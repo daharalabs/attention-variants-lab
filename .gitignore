@@ -1,0 +1,21 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env
+.DS_Store
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+dist/
+build/
+# large or licence-restricted artefacts stay local
+knowledge_base/pdfs/
+knowledge_base/text/
+runs/
+checkpoints/
+data/cache/
+wandb/
+node_modules/
+site/dist/
+site/.astro/
