@@ -40,6 +40,7 @@ def _metrics() -> dict[str, Any]:
     return {
         "final_train_loss": 2.5,
         "final_val_loss": 2.75,
+        "final_train_loss_avg": 2.625,
         "tokens_seen": 320,
         "train_tokens_per_s": 1234.5,
         "num_params": 10_000,
@@ -47,8 +48,8 @@ def _metrics() -> dict[str, Any]:
         "num_non_embedding_params": 8_000,
         "peak_memory_bytes": None,
         "history": [
-            {"step": 0, "train_loss": 4.0, "val_loss": None, "lr": 1e-4},
-            {"step": 10, "train_loss": 2.5, "val_loss": 2.75, "lr": 1e-5},
+            {"step": 0, "train_loss": 4.0, "train_loss_avg": 4.0, "val_loss": None, "lr": 1e-4},
+            {"step": 10, "train_loss": 2.5, "train_loss_avg": 2.625, "val_loss": 2.75, "lr": 1e-5},
         ],
     }
 
@@ -93,6 +94,20 @@ def test_validate_requires_schema_v2_fields(tmp_path: Path, where: tuple[str, ..
     target = obj["metrics"] if where[0] == "metrics" else obj
     del target[where[-1]]
     with pytest.raises(ValueError, match=where[-1]):
+        validate_run_result(obj)
+
+
+def test_validate_requires_train_loss_avg(tmp_path: Path) -> None:
+    _, obj = _written(tmp_path)
+    del obj["metrics"]["final_train_loss_avg"]
+    with pytest.raises(ValueError, match="final_train_loss_avg"):
+        validate_run_result(obj)
+    _, obj = _written(tmp_path / "again")
+    del obj["metrics"]["history"][1]["train_loss_avg"]
+    with pytest.raises(ValueError, match=r"history\[1\]\.train_loss_avg"):
+        validate_run_result(obj)
+    obj["metrics"]["history"][1]["train_loss_avg"] = "low"
+    with pytest.raises(ValueError, match=r"history\[1\]\.train_loss_avg"):
         validate_run_result(obj)
 
 

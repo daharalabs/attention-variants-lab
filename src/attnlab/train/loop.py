@@ -8,13 +8,22 @@ loss, backward), clips the gradient norm and steps AdamW. Training batches come 
 
 What the results JSON records (see :mod:`attnlab.train.results`):
 
+* After the micro-batches of every update and before ``optimizer.step()``, the loop checks that
+  the update's mean cross-entropy and the global gradient norm are finite, and raises
+  ``RuntimeError`` at the first one that is not, so a diverged run stops at once and neither
+  the weights nor the last checkpoint are touched afterwards. The check reads two scalars back
+  from the device per update (a host sync), which is negligible next to an update of tens of
+  thousands of tokens.
 * ``history`` has an entry at ``step`` 0, at every ``eval_every``-th step and at the last
   step. ``step`` counts completed updates, except that the entry at 0 is written *before* the
   first update: its ``train_loss`` is the loss at initialisation on the first batch (about
   ``ln(vocab_size)``) and its ``val_loss`` is ``None``. At a later entry ``train_loss`` is the
   loss of the update that brought the count to ``step`` (measured on that update's batches
   before the weights changed), ``lr`` is that update's learning rate and ``val_loss`` is the
-  validation loss after the update.
+  validation loss after the update. ``train_loss_avg`` is the mean of ``train_loss`` over all
+  updates since the previous entry (the entry at step 0 does not start a window, so the first
+  window is updates 0 to ``eval_every - 1``; at step 0 it equals ``train_loss``): a steadier
+  curve than the single update's loss, which is what ``train_loss`` reports.
 * Before each update the loop calls ``set_dense_warmup(update < train.indexer_warmup_steps)`` on
   every module that defines it (DeepSeek sparse attention's indexer warm-up), and warns once at
   the start if ``indexer_warmup_steps > 0`` but no module defines it; validation runs in
@@ -85,9 +94,15 @@ def _sync(device: torch.device) -> None:
         torch.mps.synchronize()
 
 
-def _check_finite(name: str, value: float, step: int) -> float:
+def _check_finite(name: str, value: float, step: int, last_checkpoint: Path | None = None) -> float:
+    """Return ``value`` if it is finite; otherwise raise ``RuntimeError`` naming the step.
+
+    The message also names ``last_checkpoint`` (the newest periodic checkpoint this run
+    wrote), or says that none exists, so the reader knows where a restart can begin.
+    """
     if not math.isfinite(value):
-        raise RuntimeError(f"{name} is {value} at step {step}: the run diverged")
+        saved = f"last checkpoint: {last_checkpoint}" if last_checkpoint else "no checkpoint saved"
+        raise RuntimeError(f"{name} is {value} at step {step}: the run diverged ({saved})")
     return value
 
 
@@ -125,7 +140,8 @@ def train(cfg: RunConfig) -> Path:
         ValueError: ``data.seq_len`` exceeds ``model.max_seq_len``, the model's vocabulary
             differs from the shards', or a shard is missing, truncated, edited (SHA-256) or
             not ``uint16``.
-        RuntimeError: the training or validation loss became non-finite.
+        RuntimeError: the training loss, the gradient norm or the validation loss became
+            non-finite; the message names the step and the last checkpoint this run wrote.
     """
     target = result_path(cfg)
     if target.exists():
@@ -163,6 +179,10 @@ def train(cfg: RunConfig) -> Path:
     train_seconds = 0.0
     final_train_loss = float("nan")
     final_val_loss = float("nan")
+    final_train_loss_avg = float("nan")
+    interval_loss_sum = 0.0  # cross-entropy summed over the updates since the last history entry
+    interval_updates = 0
+    last_checkpoint: Path | None = None
     if device.type == "cuda":
         torch.cuda.reset_peak_memory_stats(device)
 
@@ -211,17 +231,33 @@ def train(cfg: RunConfig) -> Path:
             )
             (total / t.grad_accum).backward()
             ce_sum += ce.detach()
-        if o.grad_clip > 0:
-            torch.nn.utils.clip_grad_norm_(model.parameters(), o.grad_clip)
-        optimizer.step()
-
         completed = update + 1
+        update_loss = _check_finite(
+            "train loss", ce_sum.item() / t.grad_accum, completed, last_checkpoint
+        )
+        grad_norm = torch.nn.utils.clip_grad_norm_(
+            model.parameters(), o.grad_clip if o.grad_clip > 0 else float("inf")
+        )
+        _check_finite("gradient norm", float(grad_norm), completed, last_checkpoint)
+        optimizer.step()
+        interval_loss_sum += update_loss
+        interval_updates += 1
+
         is_last = completed == t.max_steps
         if update == 0:  # the loss at initialisation, before the first weight change
-            first = _check_finite("train loss", ce_sum.item() / t.grad_accum, 0)
-            history.append({"step": 0, "train_loss": first, "val_loss": None, "lr": lr})
+            history.append(
+                {
+                    "step": 0,
+                    "train_loss": update_loss,
+                    "train_loss_avg": update_loss,
+                    "val_loss": None,
+                    "lr": lr,
+                }
+            )
         if completed % t.eval_every == 0 or is_last:
-            final_train_loss = _check_finite("train loss", ce_sum.item() / t.grad_accum, completed)
+            final_train_loss = update_loss
+            final_train_loss_avg = interval_loss_sum / interval_updates
+            interval_loss_sum, interval_updates = 0.0, 0
             _sync(device)
             train_seconds += time.perf_counter() - clock
             final_val_loss = _check_finite(
@@ -230,20 +266,23 @@ def train(cfg: RunConfig) -> Path:
                     model, val_loader.val_batches(t.eval_batches), autocast_dtype=autocast_dtype
                 ),
                 completed,
+                last_checkpoint,
             )
             history.append(
                 {
                     "step": completed,
                     "train_loss": final_train_loss,
+                    "train_loss_avg": final_train_loss_avg,
                     "val_loss": final_val_loss,
                     "lr": lr,
                 }
             )
             log.info(
-                "step %d/%d train %.4f val %.4f lr %.2e",
+                "step %d/%d train %.4f (avg %.4f) val %.4f lr %.2e",
                 completed,
                 t.max_steps,
                 final_train_loss,
+                final_train_loss_avg,
                 final_val_loss,
                 lr,
             )
@@ -251,12 +290,9 @@ def train(cfg: RunConfig) -> Path:
         if t.checkpoint_every and completed % t.checkpoint_every == 0 and not is_last:
             _sync(device)
             train_seconds += time.perf_counter() - clock  # the save is not training time
+            last_checkpoint = ckpt_dir / f"step_{completed}.pt"
             save_checkpoint(
-                ckpt_dir / f"step_{completed}.pt",
-                model=model,
-                optimizer=optimizer,
-                step=completed,
-                cfg=cfg,
+                last_checkpoint, model=model, optimizer=optimizer, step=completed, cfg=cfg
             )
             clock = time.perf_counter()
     _sync(device)
@@ -267,6 +303,7 @@ def train(cfg: RunConfig) -> Path:
     metrics: dict[str, Any] = {
         "final_train_loss": final_train_loss,
         "final_val_loss": final_val_loss,
+        "final_train_loss_avg": final_train_loss_avg,
         "tokens_seen": tokens_seen,
         "train_tokens_per_s": tokens_seen / max(train_seconds, 1e-9),
         "num_params": model.num_params(),

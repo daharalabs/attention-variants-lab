@@ -104,11 +104,13 @@ def validate_run_result(obj: dict[str, Any]) -> None:
     ``device``, ``torch_version``, ``numpy_version`` (str), ``seed`` (int), ``git_dirty``
     (bool), ``data_meta_sha256`` (str, or ``None`` when the run had no shard data), ``config``
     (dict), ``started_at`` and ``finished_at`` (ISO 8601), ``metrics`` (dict). Required
-    metrics: ``final_train_loss``, ``final_val_loss``, ``train_tokens_per_s`` (numbers),
+    metrics: ``final_train_loss``, ``final_train_loss_avg``, ``final_val_loss``,
+    ``train_tokens_per_s`` (numbers),
     ``tokens_seen``, ``num_params`` (the total), ``num_embedding_params`` and
     ``num_non_embedding_params`` (ints) and a non-empty ``history`` of
-    ``{step, train_loss, val_loss | None, lr}`` entries. Optional: ``metrics.peak_memory_bytes``
-    (int or ``None``) and ``checkpoint`` (str).
+    ``{step, train_loss, train_loss_avg, val_loss | None, lr}`` entries
+    (``train_loss_avg`` is the mean training loss over the updates since the previous entry).
+    Optional: ``metrics.peak_memory_bytes`` (int or ``None``) and ``checkpoint`` (str).
     """
     if not isinstance(obj, dict):
         raise ValueError("run result must be a JSON object")
@@ -125,7 +127,12 @@ def validate_run_result(obj: dict[str, Any]) -> None:
         _check(obj, "checkpoint", lambda v: isinstance(v, str), "a string")
     metrics = _check(obj, "metrics", lambda v: isinstance(v, dict), "an object")
 
-    for key in ("final_train_loss", "final_val_loss", "train_tokens_per_s"):
+    for key in (
+        "final_train_loss",
+        "final_train_loss_avg",
+        "final_val_loss",
+        "train_tokens_per_s",
+    ):
         _check(metrics, key, _is_float, "a number", "metrics.")
     for key in ("tokens_seen", "num_params", "num_embedding_params", "num_non_embedding_params"):
         _check(metrics, key, _is_int, "an integer", "metrics.")
@@ -150,6 +157,7 @@ def validate_run_result(obj: dict[str, Any]) -> None:
             raise ValueError(f"run result field 'metrics.history[{i}]' must be an object")
         _check(entry, "step", _is_int, "an integer", where)
         _check(entry, "train_loss", _is_float, "a number", where)
+        _check(entry, "train_loss_avg", _is_float, "a number", where)
         _check(entry, "val_loss", lambda v: v is None or _is_float(v), "a number or null", where)
         _check(entry, "lr", _is_float, "a number", where)
 

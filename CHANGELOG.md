@@ -31,6 +31,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   decay parameters, sink logits, biases and norm gains are not decayed. The new config switch
   `optim.decay_token_embedding` (default `false`) decays the token embedding when set, so every
   results file states the choice (#42).
+- Training: the loop now stops at the first update whose training loss or global gradient norm is
+  not finite, before `optimizer.step()` (it used to check the loss only at evaluation steps and
+  never the gradients); the error names the step and the last checkpoint written. Each history
+  entry gains `train_loss_avg`, the mean training loss over the updates since the previous entry,
+  and `metrics.final_train_loss_avg` records the last one (#38).
 
 ## [0.2.0] - 2026-12-19
 
