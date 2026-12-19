@@ -22,6 +22,21 @@ run refuses a config that differs from its checkpoint's; the commit is passed in
 container has no ``.git``. The volume is committed after every checkpoint and at the end, so
 what a retry finds is what the last attempt saved.
 
+Failures. A retry only helps when the failure came from the machine (a preemption, an
+out-of-memory kill, a network error): those propagate out of ``train_remote`` and Modal retries
+them. Failures a retry cannot fix are caught in ``train_remote`` and returned as data instead,
+so Modal does not retry and bill them again: a diverged run (non-finite loss or gradient), a run
+name already on the volume, a config or data error (``ValueError``, ``FileExistsError``,
+``FileNotFoundError``). The launcher prints the reason and exits with status 1; the result is
+``{"status": "failed", "reason": ..., "step": ...}`` (``step`` is ``None`` when no update ran).
+
+Where results go. A normal run is saved as ``results/<experiment>/<run>.json`` under
+``--results-root``. A calibration is saved as ``results/_calibration/<experiment>/<run>.json``
+(on the volume too), so a table generator reading ``results/<experiment>/*.json`` never sees it.
+The saved JSON is the remote run's, plus a top-level ``"remote_paths": true``: its ``config``
+(``data.data_dir``, ``results_dir``, ``checkpoint_dir``) and ``checkpoint`` name files on the
+volume, not on your machine. To re-run it locally, override those keys.
+
 Commands, from the repository root (Modal reads ``pyproject.toml`` and ``uv.lock`` from the
 current directory to build the image). Set up once with ``uv sync --all-groups --extra modal``
 and ``uv run modal setup``::
@@ -53,6 +68,7 @@ Rules.
 
 import json
 import posixpath
+import sys
 import tempfile
 from dataclasses import asdict
 from pathlib import Path
@@ -66,14 +82,15 @@ from attnlab.train.calibrate import (
     steady_tokens_per_s,
 )
 from attnlab.train.config import RunConfig, load_config
-from attnlab.train.loop import train
-from attnlab.train.results import git_info, validate_run_result
+from attnlab.train.loop import DivergedError, train
+from attnlab.train.results import git_info, result_path, validate_run_result
 
 APP_NAME = "attnlab"
 VOLUME_NAME = "attnlab"
 MOUNT = "/vol"
 GPU = "H100"  # the GPU the price in attnlab.train.calibrate is for
 REMOTE_DEVICE = "cuda"
+CALIBRATION_DIR = "_calibration"  # under results/: never globbed by results/<experiment>/*.json
 
 app = modal.App(APP_NAME)
 volume = modal.Volume.from_name(VOLUME_NAME, create_if_missing=True)
@@ -115,19 +132,40 @@ def train_remote(config_yaml: str, overrides: list[str], git: dict[str, Any]) ->
 
     ``git`` is the commit the launcher read; the container has no ``.git``. The volume is
     committed after every checkpoint (so a retry finds it) and once more at the end.
+
+    A failure that a retry cannot fix is returned, not raised, so Modal does not retry it:
+    ``{"status": "failed", "reason": <text>, "step": <update or None>}``. These are a diverged
+    run, a result file already on the volume, and a ``ValueError``, ``FileExistsError`` or
+    ``FileNotFoundError`` (a config, data or checkpoint problem). Anything else, such as a
+    preemption, an out-of-memory error or a network error, is raised and retried.
     """
-    with tempfile.TemporaryDirectory() as tmp:
-        config_path = Path(tmp) / "config.yaml"
-        config_path.write_text(config_yaml, encoding="utf-8")
-        cfg = load_config(config_path, overrides)
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = Path(tmp) / "config.yaml"
+            config_path.write_text(config_yaml, encoding="utf-8")
+            cfg = load_config(config_path, overrides)
+        target = result_path(cfg)
+        if target.exists():  # train() refuses too; saying so first costs nothing
+            raise FileExistsError(
+                f"result file {target} is already on the volume; choose a different run name"
+            )
 
-    def commit_volume(_: Path) -> None:
-        volume.commit()
+        def commit_volume(_: Path) -> None:
+            volume.commit()
 
-    result = train(cfg, on_checkpoint=commit_volume, git=git)
+        result = train(cfg, on_checkpoint=commit_volume, git=git)
+    except DivergedError as exc:
+        return _failed(exc, exc.step)
+    except (ValueError, FileExistsError, FileNotFoundError) as exc:
+        return _failed(exc, None)
     volume.commit()
     obj: dict[str, Any] = json.loads(result.read_text(encoding="utf-8"))
     return obj
+
+
+def _failed(exc: Exception, step: int | None) -> dict[str, Any]:
+    """The structured failure :func:`train_remote` returns for an error a retry cannot fix."""
+    return {"status": "failed", "reason": f"{type(exc).__name__}: {exc}", "step": step}
 
 
 def _on_volume(path: str) -> bool:
@@ -135,11 +173,15 @@ def _on_volume(path: str) -> bool:
     return posixpath.normpath(path).startswith(posixpath.normpath(MOUNT) + "/")
 
 
-def _local_result(cfg: RunConfig, results_root: str) -> Path:
-    return Path(results_root) / "results" / cfg.experiment / f"{cfg.run}.json"
+def _local_result(cfg: RunConfig, results_root: str, calibrate: bool = False) -> Path:
+    """Where the launcher saves a run's result; a calibration goes under ``_calibration``."""
+    parts = ("results", CALIBRATION_DIR) if calibrate else ("results",)
+    return Path(results_root).joinpath(*parts, cfg.experiment, f"{cfg.run}.json")
 
 
-def check_launch(config: str, overrides: list[str], results_root: str) -> RunConfig:
+def check_launch(
+    config: str, overrides: list[str], results_root: str, calibrate: bool = False
+) -> RunConfig:
     """Everything that can be refused without a remote call; returns the parsed config.
 
     ``load_config`` raises ``ValueError`` for an unknown key, a wrong type or a missing
@@ -153,7 +195,7 @@ def check_launch(config: str, overrides: list[str], results_root: str) -> RunCon
             f"init_from={cfg.init_from!r} is not on the volume: the remote run cannot see local "
             f"files. Upload the checkpoint to the volume and pass a path under {MOUNT}/"
         )
-    target = _local_result(cfg, results_root)
+    target = _local_result(cfg, results_root, calibrate)
     if target.exists():
         raise FileExistsError(
             f"result file {target} already exists and would be overwritten; "
@@ -197,19 +239,31 @@ def main(
         run = load_config(Path(config), chosen).run
         chosen += calibration_overrides(run, calibrate_steps)
     chosen += remote_overrides(data, MOUNT)  # last, so the remote paths win
-    cfg = check_launch(config, chosen, results_root)
+    if calibrate:  # a calibration's result stays out of results/<experiment>/ on the volume too
+        chosen.append(f"results_dir={MOUNT}/results/{CALIBRATION_DIR}")
+    cfg = check_launch(config, chosen, results_root, calibrate)
 
     result = train_remote.remote(config_yaml, chosen, git)
 
+    if result.get("status") == "failed":
+        step = result["step"]
+        where = "before the first update" if step is None else f"at update {step}"
+        print(
+            f"remote run {cfg.experiment}/{cfg.run} failed {where}: {result['reason']}",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
     validate_run_result(result)
-    target = _local_result(cfg, results_root)
+    saved = {**result, "remote_paths": True}  # its config and checkpoint paths are on the volume
+    validate_run_result(saved)
+    target = _local_result(cfg, results_root, calibrate)
     target.parent.mkdir(parents=True, exist_ok=True)
     with target.open("x", encoding="utf-8") as handle:  # "x": never overwrite
-        handle.write(json.dumps(result, indent=2, allow_nan=False) + "\n")
+        handle.write(json.dumps(saved, indent=2, allow_nan=False) + "\n")
     print(f"result written to {target}")
 
     if not calibrate:
-        return result
+        return saved
     tokens_per_s = steady_tokens_per_s(result, skip_steps=calibrate_steps // 4)
     report = {
         "tokens_per_s": tokens_per_s,

@@ -122,6 +122,19 @@ def _sync(device: torch.device) -> None:
         torch.mps.synchronize()
 
 
+class DivergedError(RuntimeError):
+    """A training or validation loss, or the gradient norm, became non-finite.
+
+    A ``RuntimeError`` (callers that catch that keep working) that tells a diverged run apart
+    from other runtime failures: a launcher must not retry it, because the same config from
+    the same checkpoint diverges again. ``step`` is the update at which it happened.
+    """
+
+    def __init__(self, message: str, step: int) -> None:
+        super().__init__(message)
+        self.step = step
+
+
 def _check_finite(
     name: str,
     value: float,
@@ -130,7 +143,7 @@ def _check_finite(
     *,
     before_update: bool = False,
 ) -> float:
-    """Return ``value`` if it is finite; otherwise raise ``RuntimeError`` naming the step.
+    """Return ``value`` if it is finite; otherwise raise :class:`DivergedError` naming the step.
 
     The message also names ``last_checkpoint`` (the newest periodic checkpoint this run
     wrote), or says that none exists, so the reader knows where a restart can begin. With
@@ -146,7 +159,9 @@ def _check_finite(
             if before_update
             else ""
         )
-        raise RuntimeError(f"{name} is {value} at step {step}: the run diverged ({saved}){hint}")
+        raise DivergedError(
+            f"{name} is {value} at step {step}: the run diverged ({saved}){hint}", step
+        )
     return value
 
 
@@ -272,8 +287,9 @@ def train(
             (the message names the first differing dotted key). With ``data.source: mqar``,
             ``data.mqar_kv_pairs``, ``data.seq_len`` and ``model.vocab_size`` do not fit
             together (see :func:`~attnlab.data.synthetic.make_mqar`).
-        RuntimeError: the training loss, the gradient norm or the validation loss became
-            non-finite; the message names the step and the last checkpoint this run wrote.
+        DivergedError: (a ``RuntimeError``) the training loss, the gradient norm or the
+            validation loss became non-finite; the message names the step and the last
+            checkpoint this run wrote.
     """
     target = result_path(cfg)
     if target.exists():

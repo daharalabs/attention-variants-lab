@@ -20,6 +20,7 @@ from typing import Any
 
 import pytest
 
+from attnlab.train.loop import DivergedError
 from attnlab.train.results import validate_run_result
 
 pytestmark = pytest.mark.unit
@@ -188,6 +189,7 @@ def test_end_to_end_on_cpu(modal_train: types.ModuleType, tmp_path: Path) -> Non
     obj = json.loads(written.read_text(encoding="utf-8"))
     validate_run_result(obj)
     assert obj["git_commit"] == "c0ffee"
+    assert obj["remote_paths"] is True  # config and checkpoint name files on the volume
     assert obj["config"]["resume_from"] == "latest"
     mount = Path(modal_train.MOUNT)
     assert obj["config"]["checkpoint_dir"] == str(mount / "checkpoints")
@@ -268,8 +270,14 @@ def test_calibrate_reports_throughput_and_cost(
     assert report["softmax_impls"] == ["reference"]
     assert report["device_name"] is None  # the cpu stand-in
     assert report["excludes"] == ["container start-up", "evaluation", "checkpointing"]
-    written = tmp_path / "results" / "smoke" / "smoke_calibrate.json"
+    # a calibration never lands where a table generator reads results/<experiment>/*.json
+    written = tmp_path / "results" / "_calibration" / "smoke" / "smoke_calibrate.json"
+    assert not (tmp_path / "results" / "smoke").exists()
+    mount = Path(modal_train.MOUNT)
+    assert (mount / "results" / "_calibration" / "smoke" / "smoke_calibrate.json").is_file()
     obj = json.loads(written.read_text(encoding="utf-8"))
+    validate_run_result(obj)
+    assert obj["remote_paths"] is True
     assert obj["run"] == "smoke_calibrate"
     assert obj["config"]["train"]["max_steps"] == 8
     assert obj["config"]["train"]["checkpoint_every"] == 0
@@ -339,3 +347,91 @@ def test_existing_local_result_is_not_overwritten(
         _launch(modal_train, tmp_path)
     assert existing.read_text(encoding="utf-8") == "precious"
     assert _remote(modal_train).remote_calls == []  # refused before any spend
+
+
+def _first_attempt_args(module: types.ModuleType) -> tuple[Any, ...]:
+    ((args, _), *_) = _remote(module).remote_calls
+    return tuple(args)
+
+
+def test_a_diverged_run_is_returned_not_raised_so_modal_does_not_retry(
+    modal_train: types.ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def diverge(cfg: Any, **kwargs: Any) -> Any:
+        raise DivergedError("train loss is nan at step 3: the run diverged", 3)
+
+    monkeypatch.setattr(modal_train, "train", diverge)
+    with pytest.raises(SystemExit) as info:
+        _launch(modal_train, tmp_path)
+    assert info.value.code == 1
+    err = capsys.readouterr().err
+    assert "smoke/smoke failed at update 3" in err and "the run diverged" in err
+    assert not (tmp_path / "results").exists()  # nothing saved locally
+    # at the function level: a plain return value, so there is no exception for Modal to retry
+    failure = _remote(modal_train).remote(*_first_attempt_args(modal_train))
+    assert failure["status"] == "failed" and failure["step"] == 3
+    assert failure["reason"].startswith("DivergedError:")
+
+
+@pytest.mark.parametrize("error", [ValueError("config differs"), FileNotFoundError("no shards")])
+def test_config_and_data_errors_are_returned_not_raised(
+    modal_train: types.ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+) -> None:
+    def refuse(cfg: Any, **kwargs: Any) -> Any:
+        raise error
+
+    monkeypatch.setattr(modal_train, "train", refuse)
+    with pytest.raises(SystemExit) as info:
+        _launch(modal_train, tmp_path)
+    assert info.value.code == 1
+    failure = _remote(modal_train).remote(*_first_attempt_args(modal_train))
+    assert failure == {
+        "status": "failed",
+        "reason": f"{type(error).__name__}: {error}",
+        "step": None,
+    }
+
+
+def test_a_run_name_already_on_the_volume_is_a_failure_found_before_training(
+    modal_train: types.ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _launch(modal_train, tmp_path)  # the volume now holds results/smoke/smoke.json
+    monkeypatch.setattr(
+        modal_train, "train", lambda *a, **k: pytest.fail("trained over an existing result")
+    )
+    failure = _remote(modal_train).remote(*_first_attempt_args(modal_train))
+    assert failure["status"] == "failed" and failure["step"] is None
+    assert "already on the volume" in failure["reason"]
+    # the launcher sees it too, when the local copy was moved away
+    (tmp_path / "results" / "smoke" / "smoke.json").unlink()
+    with pytest.raises(SystemExit) as info:
+        _launch(modal_train, tmp_path)
+    assert info.value.code == 1
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        ConnectionAbortedError("container preempted"),
+        RuntimeError("CUDA out of memory"),  # a RuntimeError, but not a divergence
+        OSError("volume unavailable"),
+    ],
+)
+def test_infrastructure_errors_still_propagate_so_modal_retries(
+    modal_train: types.ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+) -> None:
+    def broken(cfg: Any, **kwargs: Any) -> Any:
+        raise error
+
+    monkeypatch.setattr(modal_train, "train", broken)
+    with pytest.raises(type(error)):
+        _launch(modal_train, tmp_path)

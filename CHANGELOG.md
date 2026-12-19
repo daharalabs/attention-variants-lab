@@ -35,7 +35,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   checkpoints. Retries resume from the latest checkpoint with identical arguments and one pinned
   commit; a dirty tree, a config typo, a local `init_from` or an existing local result is refused
   before any remote call; `--calibrate` runs about 200 steps and reports tokens per second and
-  the projected cost of a token budget. It is tested on CPU with a fake `modal` package (#54).
+  the projected cost of a token budget. Failures a retry cannot fix (a diverged run, a run name
+  already on the volume, a config or data error) are returned as `{"status": "failed", ...}` so
+  Modal does not retry them, and the launcher exits with status 1; only infrastructure errors are
+  retried. A calibration's result is saved under `results/_calibration/<experiment>/`, and the
+  local copy of a remote result carries `"remote_paths": true` because its config names paths on
+  the volume. It is tested on CPU with a fake `modal` package (#54).
+- Training: a non-finite loss or gradient raises `DivergedError` (still a `RuntimeError`, with the
+  `step` attribute), so a launcher can tell a diverged run from other runtime failures (#54).
 ### Changed
 
 - Evaluation: `validation_loss` now averages over labelled positions only (targets of `-100` are
