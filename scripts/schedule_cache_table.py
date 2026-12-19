@@ -14,7 +14,8 @@ the base config is built for the single-mixer experiments, and the output header
   ``base_30m.yaml`` has 6 layers.
 * ``n_kv_heads`` becomes ``--n-kv-heads`` (default 2) when the config leaves it unset:
   ``gqa`` needs fewer KV heads than query heads.
-* ``D`` layers get ``--d-positional`` (default ``nope``): recurrent mixers take no rotary.
+* ``D`` layers get ``--d-positional`` (default ``nope``, no positional encoding): recurrent
+  mixers take no rotary.
 """
 
 from __future__ import annotations
@@ -48,7 +49,9 @@ def format_table(rows: Sequence[dict[str, Any]]) -> str:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser = argparse.ArgumentParser(
+        description="Print the KV/state cache bytes of the E3 layer schedules as a Markdown table."
+    )
     parser.add_argument("--config", type=Path, required=True, help="a run config (YAML)")
     parser.add_argument("--n-layers", type=int, default=8)
     parser.add_argument("--n-kv-heads", type=int, default=2, help="used if the config sets none")
@@ -68,7 +71,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     print(
         f"Cache bytes per schedule: {args.config} dimensions, {args.dtype}, batch 1. "
         f"Overrides: n_layers={args.n_layers} (config has {model_cfg.n_layers}), "
-        f"n_kv_heads={n_kv_heads}, D layers use positional {args.d_positional!r}.\n"
+        f"n_kv_heads={n_kv_heads}, D layers use positional {args.d_positional!r}"
+        f"{' (no positional encoding)' if args.d_positional == 'nope' else ''}.\n"
     )
     print(format_table(rows))
     return 0
