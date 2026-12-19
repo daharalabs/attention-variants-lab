@@ -1,0 +1,46 @@
+name: Bug report
+description: Something is wrong, for example a wrong number, a crash or a failing test.
+title: "[Bug]: "
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you expect, and what did you see instead?
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproduction
+      description: Commands or a short script. Include the seed if randomness is involved.
+      render: shell
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Attention variant
+        - Positional scheme
+        - Training harness
+        - Evaluation or benchmarks
+        - Modal / GPU experiments
+        - Site
+        - CI or tooling
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, Python version, `torch.__version__`, CPU or GPU model.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or traceback
+      render: text

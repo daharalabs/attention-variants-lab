@@ -1,0 +1,54 @@
+name: Variant proposal
+description: Propose an attention mechanism or positional scheme to implement.
+title: "[Variant]: "
+labels: ["type: variant", "needs-verification"]
+body:
+  - type: input
+    id: name
+    attributes:
+      label: Mechanism name
+      placeholder: "e.g. Grouped-Query Attention (GQA)"
+    validations:
+      required: true
+  - type: textarea
+    id: source
+    attributes:
+      label: Primary source and launch date
+      description: >
+        Link the original paper, official release note or first public repository, and give the
+        date it first appeared. Secondary blog posts and summaries do not count.
+      placeholder: "https://arxiv.org/abs/... (v1 submitted 2023-05-22)"
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem it answered
+      description: What limitation of the earlier mechanism did it address?
+    validations:
+      required: true
+  - type: textarea
+    id: cost
+    attributes:
+      label: Cost it introduced
+      description: Extra compute, memory, kernel complexity, quality loss or training instability.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - positional
+        - kv-cache
+        - linear
+        - sparse
+        - depth
+        - other
+    validations:
+      required: true
+  - type: textarea
+    id: reference
+    attributes:
+      label: Reference implementation
+      description: Official code, or a trusted implementation the equivalence test can compare against.

@@ -1,0 +1,37 @@
+# Label manifest. Apply with a label-sync tool or `gh label create --force` per entry.
+- name: "type: variant"
+  color: "1d76db"
+  description: A new attention mechanism or positional scheme
+- name: "type: experiment"
+  color: "5319e7"
+  description: A controlled experiment or its results
+- name: "type: infra"
+  color: "6e7781"
+  description: CI, tooling, build or dependency changes
+- name: "type: docs"
+  color: "0075ca"
+  description: Documentation and written explanations
+- name: "type: site"
+  color: "0e8a16"
+  description: The GitHub Pages site
+- name: "area: positional"
+  color: "fbca04"
+  description: Positional encodings and length extrapolation
+- name: "area: kv-cache"
+  color: "d93f0b"
+  description: KV-cache size and sharing (MQA, GQA, MLA)
+- name: "area: linear"
+  color: "b60205"
+  description: Linear attention and delta-rule families
+- name: "area: sparse"
+  color: "c2e0c6"
+  description: Sliding-window, sink and top-k sparse attention
+- name: "area: depth"
+  color: "bfdadc"
+  description: Depth and layer-level design that interacts with attention
+- name: "good first issue"
+  color: "7057ff"
+  description: Well-scoped and suitable for a first contribution
+- name: "needs-verification"
+  color: "e99695"
+  description: A claim, date or number that still needs a primary source
