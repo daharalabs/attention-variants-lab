@@ -13,7 +13,7 @@ from attnlab.attention.cache import RingKVCache
 from attnlab.attention.mha import MHA
 from attnlab.attention.registry import build_mixer, mixer_class
 from attnlab.attention.sliding_window import SlidingWindow, SlidingWindowSink
-from attnlab.positional.base import NoPE
+from attnlab.positional.base import NoPE, PositionalScheme
 
 pytestmark = pytest.mark.unit
 
@@ -204,3 +204,49 @@ def test_rejects_non_positive_window(tiny_mixer_cfg: MixerConfig, window: int):
     pos = NoPE(d_model=32, n_heads=4, head_dim=8, max_seq_len=64)
     with pytest.raises(ValueError, match="window"):
         build_mixer("sliding_window", tiny_mixer_cfg, pos, 0, window=window)
+
+
+class _LinearBias(PositionalScheme):
+    """Stub ALiBi-like scheme: logit bias ``-slope_h * (i - j)`` (a function of key position)."""
+
+    name = "stub-linear-bias"
+    kind = "bias"
+    slopes = (0.5, 0.25, 0.125, 0.0625)
+
+    def score_bias(self, q: torch.Tensor, q_pos: torch.Tensor, k_pos: torch.Tensor):
+        slopes = torch.tensor(self.slopes, dtype=q.dtype).view(1, -1, 1, 1)
+        return -slopes * (q_pos[:, None] - k_pos[None, :]).to(q.dtype)
+
+
+def test_positional_bias_scheme_matches_naive_window_and_ring_decode(
+    tiny_mixer_cfg: MixerConfig,
+):
+    pos = _LinearBias(d_model=32, n_heads=4, head_dim=8, max_seq_len=64)
+    mixer = _sw(build_mixer("sliding_window", tiny_mixer_cfg, pos, 0, window=4)).double()
+    x = torch.randn(2, 12, 32, dtype=torch.float64)
+    with torch.no_grad():
+        full, _ = mixer(x, torch.arange(12))
+        # Independent reference: per-head loop, bias added to each in-window logit.
+        q, k, v = _qkv(mixer, x, torch.arange(12))
+        d, group = 8, 2
+        out = torch.zeros(2, 4, 12, d, dtype=x.dtype)
+        for b in range(2):
+            for h in range(4):
+                for i in range(12):
+                    js = range(max(0, i - 3), i + 1)
+                    z = torch.stack(
+                        [
+                            (q[b, h, i] * k[b, h // group, j]).sum() / d**0.5
+                            - _LinearBias.slopes[h] * (i - j)
+                            for j in js
+                        ]
+                    )
+                    for a, j in zip(torch.softmax(z, 0), js, strict=True):
+                        out[b, h, i] += a * v[b, h // group, j]
+        expected = mixer.W_o(out.transpose(1, 2).reshape(2, 12, -1))
+        # Ring decode (prefill longer than the window, then wrapping steps) uses the ring's
+        # returned key positions for the bias.
+        mixed, _ = _decode(mixer, x, 9)
+    torch.testing.assert_close(full, expected, atol=1e-10, rtol=0)
+    torch.testing.assert_close(mixed, full, atol=1e-10, rtol=0)
+    assert "bias" in SlidingWindow.accepts
