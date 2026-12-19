@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 import torch
 
-from attnlab.data.synthetic import FILLER_SENTENCES, make_mqar, make_passkey
+from attnlab.data.synthetic import FILLER_SENTENCES, MQARBatches, make_mqar, make_passkey
 
 pytestmark = pytest.mark.unit
 
@@ -124,3 +124,45 @@ def test_passkey_rejects_bad_arguments():
         make_passkey(_encode, 500, 1.5, 1)
     with pytest.raises(ValueError, match="n_tokens"):
         make_passkey(_encode, 50, 0.5, 1)
+
+
+def _source(seed: int = 5) -> MQARBatches:
+    return MQARBatches(batch_size=4, seq_len=32, n_kv_pairs=4, vocab_size=VOCAB, seed=seed)
+
+
+def test_mqar_batches_are_a_pure_function_of_seed_and_step():
+    a, b = _source(), _source()
+    x1, y1 = a.batch(7)
+    x2, y2 = b.batch(7)
+    assert x1.shape == y1.shape == (4, 32)
+    assert torch.equal(x1, x2) and torch.equal(y1, y2)
+    # Asking for other steps in between changes nothing: no hidden state.
+    a.batch(0)
+    a.batch(8)
+    assert torch.equal(a.batch(7)[0], x1)
+    assert not torch.equal(a.batch(8)[0], x1)  # another step
+    assert not torch.equal(_source(seed=6).batch(7)[0], x1)  # another seed
+
+
+def test_mqar_val_differs_from_train_and_is_fixed():
+    src = _source()
+    first = list(src.val_batches(2))
+    second = list(src.val_batches(2))
+    assert len(first) == len(second) == 2
+    for (x1, y1), (x2, y2) in zip(first, second, strict=True):
+        assert torch.equal(x1, x2) and torch.equal(y1, y2)
+    assert not torch.equal(first[0][0], first[1][0])
+    assert not torch.equal(first[0][0], src.batch(0)[0])  # val batch 0 is not train batch 0
+    assert next(iter(src.val_batches(1)))[0].equal(first[0][0])  # a prefix of the same walk
+
+
+def test_mqar_val_needs_a_bound():
+    with pytest.raises(ValueError, match="max_batches"):
+        list(_source().val_batches(None))
+
+
+def test_mqar_batches_validate_their_arguments_at_construction():
+    with pytest.raises(ValueError, match="seq_len"):
+        MQARBatches(batch_size=2, seq_len=8, n_kv_pairs=4, vocab_size=VOCAB, seed=0)
+    with pytest.raises(ValueError, match="batch_size"):
+        MQARBatches(batch_size=0, seq_len=32, n_kv_pairs=4, vocab_size=VOCAB, seed=0)

@@ -15,14 +15,18 @@ isolate it.
   buried in the filler at a chosen depth) and the question are used. It probes
   retrieval over a long context, and length-extension work reuses it.
 
+:class:`MQARBatches` wraps :func:`make_mqar` as a training and validation batch source, so
+the training loop can learn MQAR directly (Zoology-style recall training).
+
 Neither generator touches the network. The passkey builder takes the tokenizer as an
 argument (pass :func:`attnlab.data.tokenizer.gpt2_encoder` for real runs).
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 
+import numpy as np
 import torch
 from torch import Tensor
 
@@ -137,3 +141,78 @@ def make_passkey(
     ids = [t for s in filler[:best] for t in s] + needle
     ids += [t for s in filler[best:] for t in s] + question
     return ids, f" {passkey}"
+
+
+def _stream_seed(*ints: int) -> int:
+    """A 32-bit seed that is a pure function of the integers ``ints`` (mixed, not added)."""
+    return int(np.random.SeedSequence(list(ints)).generate_state(1)[0])
+
+
+class MQARBatches:
+    """Training and validation batches of synthetic MQAR, as the training loop consumes them.
+
+    It has the same two methods as :class:`~attnlab.data.loader.TokenShardLoader`, so the loop
+    does not care which one it is given. Every batch is a pure function of ``(seed, step)``:
+    batch ``step`` of training is ``make_mqar(..., seed=_stream_seed(seed, 0, step))``, so a run
+    resumed at step 700 sees the batch it would have seen without the interruption, and runs
+    that differ only in the mechanism see identical examples. Validation batch ``i`` uses
+    ``_stream_seed(seed, 1, i)``, a stream disjoint from training's, and is the same on every
+    call. Examples are random, so the validation set is a fixed sample of the same task, not
+    held-out text.
+
+    Args:
+        batch_size: Examples per batch.
+        seq_len: Tokens per example (the model sees all of them as input).
+        n_kv_pairs: Key-value pairs per example; see :func:`make_mqar` for the layout.
+        vocab_size: Size of the model's vocabulary (keys and values are drawn from it).
+        seed: Seed of both streams.
+
+    Raises:
+        ValueError: ``batch_size`` is below 1, or ``seq_len``, ``n_kv_pairs`` and
+            ``vocab_size`` do not fit together (see :func:`make_mqar`). Checked here, by
+            building one example, so a bad configuration fails before any training.
+    """
+
+    def __init__(
+        self, batch_size: int, seq_len: int, n_kv_pairs: int, vocab_size: int, seed: int
+    ) -> None:
+        if batch_size < 1:
+            raise ValueError(f"batch_size must be at least 1, got {batch_size}")
+        make_mqar(1, seq_len, n_kv_pairs, vocab_size, seed=0)
+        self.batch_size = batch_size
+        self.seq_len = seq_len
+        self.n_kv_pairs = n_kv_pairs
+        self.vocab_size = vocab_size
+        self.seed = seed
+
+    def batch(self, step: int) -> tuple[Tensor, Tensor]:
+        """Training batch ``step``: ``(inputs, targets)``, int64 ``[batch_size, seq_len]``.
+
+        ``targets`` is ``-100`` except at the answer positions (the next token the model must
+        predict at each queried key).
+        """
+        return make_mqar(
+            self.batch_size,
+            self.seq_len,
+            self.n_kv_pairs,
+            self.vocab_size,
+            seed=_stream_seed(self.seed, 0, step),
+        )
+
+    def val_batches(self, max_batches: int | None) -> Iterator[tuple[Tensor, Tensor]]:
+        """Yield ``max_batches`` fixed validation batches (the stream is endless, so a bound
+        is required).
+
+        Raises:
+            ValueError: ``max_batches`` is ``None``.
+        """
+        if max_batches is None:
+            raise ValueError("max_batches is required: the MQAR validation stream is unbounded")
+        for i in range(max_batches):
+            yield make_mqar(
+                self.batch_size,
+                self.seq_len,
+                self.n_kv_pairs,
+                self.vocab_size,
+                seed=_stream_seed(self.seed, 1, i),
+            )
