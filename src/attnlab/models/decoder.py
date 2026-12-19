@@ -92,9 +92,21 @@ class DecoderLM(nn.Module):
         variance from growing with depth (GPT-2 convention). The contract: every mixer exposes
         its output projection as an ``nn.Linear`` attribute named ``W_o``; a mixer without one
         raises ``AttributeError`` rather than silently skipping the scaling.
+
+        Positional schemes own their initialisation (a learned table keeps its own
+        ``N(0, 0.02)``, the T5 bias table stays at zero), so every module inside a
+        :class:`PositionalScheme` is left alone.
         """
         std = self.cfg.init_std
+        scheme_modules = {
+            id(inner)
+            for scheme in self.modules()
+            if isinstance(scheme, PositionalScheme)
+            for inner in scheme.modules()
+        }
         for module in self.modules():
+            if id(module) in scheme_modules:
+                continue
             if isinstance(module, nn.Linear | nn.Embedding):
                 nn.init.normal_(module.weight, mean=0.0, std=std)
         residual_std = std / math.sqrt(2 * self.cfg.n_layers)

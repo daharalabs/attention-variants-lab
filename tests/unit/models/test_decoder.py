@@ -16,7 +16,10 @@ from attnlab.attention.mha import GQA, MQA, StandardMHA
 from attnlab.models.config import ModelConfig
 from attnlab.models.decoder import DecoderLM
 from attnlab.positional.base import NoPE, PositionalScheme
+from attnlab.positional.learned import LearnedAbsolute
 from attnlab.positional.rope import RoPE
+from attnlab.positional.shaw import ShawRelative
+from attnlab.positional.t5_bias import T5RelativeBias
 
 pytestmark = pytest.mark.unit
 
@@ -254,6 +257,39 @@ def test_init_scales_residual_projections() -> None:
     assert block.ffn.W_1.weight.std().item() == pytest.approx(0.02, rel=0.05)
     assert block.ffn.W_2.weight.std().item() == pytest.approx(residual, rel=0.05)
     assert block.mixer.W_o.weight.std().item() == pytest.approx(residual, rel=0.05)  # type: ignore[union-attr,operator]
+
+
+def test_positional_schemes_keep_their_own_init() -> None:
+    # init_std is set far from every scheme's own constant so a re-draw cannot go unnoticed.
+    torch.manual_seed(0)
+    big: dict[str, object] = {"init_std": 0.5, "max_seq_len": 128}
+    t5 = DecoderLM(_tiny(positional="t5", **big))
+    t5_scheme = t5.positionals["t5"]
+    assert isinstance(t5_scheme, T5RelativeBias)
+    assert not t5_scheme.table.weight.any()  # exactly zero: the model starts position-blind
+
+    learned = DecoderLM(_tiny(positional="learned", **big))
+    learned_scheme = learned.positionals["learned"]
+    assert isinstance(learned_scheme, LearnedAbsolute)
+    # the scheme's own N(0, 0.02), not cfg.init_std
+    assert learned_scheme.table.weight.std().item() == pytest.approx(0.02, rel=0.1)
+
+    shaw = DecoderLM(_tiny(positional="shaw", **big))
+    for block in shaw.block_list:
+        assert isinstance(block.mixer.pos, ShawRelative)
+        for w in (block.mixer.pos.w_k, block.mixer.pos.w_v):
+            assert w.std().item() == pytest.approx(0.02, rel=0.2)
+
+    # Everything that is not a position table still follows init_std and the residual scaling.
+    residual = 0.5 / math.sqrt(2 * 2)
+    for model in (t5, learned, shaw):
+        block = model.block_list[0]
+        assert model.tok_emb.weight.std().item() == pytest.approx(0.5, rel=0.1)
+        assert block.ffn.W_1.weight.std().item() == pytest.approx(0.5, rel=0.1)
+        assert block.ffn.W_2.weight.std().item() == pytest.approx(residual, rel=0.1)
+        w_o = block.mixer.W_o
+        assert isinstance(w_o, torch.nn.Linear)
+        assert w_o.weight.std().item() == pytest.approx(residual, rel=0.1)
 
 
 def test_mixer_without_w_o_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:

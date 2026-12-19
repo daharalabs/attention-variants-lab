@@ -12,7 +12,8 @@ trained. There is nothing relative about it and no extrapolation. This module ra
 ``ValueError`` for any position past the table instead of silently clamping or wrapping.
 
 The table is initialised ``N(0, 0.02)``, the harness-wide embedding init (the original paper
-used a standard deviation of 0.1).
+used a standard deviation of 0.1). The scheme owns this init: ``DecoderLM`` leaves it alone
+instead of re-drawing it at ``cfg.init_std``.
 
 Knowledge-base note: ``knowledge_base/notes/learned-abs-pos.md``.
 Primary source: Gehring et al., "Convolutional Sequence to Sequence Learning",
