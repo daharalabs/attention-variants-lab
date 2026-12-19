@@ -20,6 +20,7 @@ def _model(mixer_name: str = "mha") -> DecoderLM:
         d_model=32,
         n_layers=2,
         n_heads=4,
+        n_kv_heads=2,  # only "gqa" follows it; it needs real grouping
         head_dim=8,
         max_seq_len=64,
         mixer=mixer_name,
