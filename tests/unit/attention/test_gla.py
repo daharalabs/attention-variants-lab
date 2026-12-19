@@ -8,10 +8,11 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from attnlab.attention.base import Mixer
+from attnlab.attention.base import Mixer, MixerConfig
 from attnlab.attention.cache import RecurrentState
 from attnlab.attention.gla import GLA
-from attnlab.attention.registry import mixer_class
+from attnlab.attention.registry import build_mixer, mixer_class
+from attnlab.positional.registry import build_positional
 
 pytestmark = pytest.mark.unit
 
@@ -36,6 +37,7 @@ def test_gla_matches_naive_recurrence(make_mixer: MakeMixer):
         k = mixer.W_k(x).view(B, T, H, dk)
         v = mixer.W_v(x).view(B, T, H, dv)
         gate = F.silu(mixer.W_r(x)).view(B, T, H, dv)
+        assert mixer.W_alpha2.bias is not None  # b_alpha
         z = mixer.W_alpha2(mixer.W_alpha1(x))  # includes the bias b_alpha
         alpha = (F.logsigmoid(z) / mixer.tau).exp().view(B, T, H, dk)
         heads = torch.zeros(B, T, H, dv, dtype=torch.float64)
@@ -88,10 +90,6 @@ def test_gla_chunk_size_does_not_change_output(make_mixer: MakeMixer):
 
 
 def test_gla_odd_head_dim_raises():
-    from attnlab.attention.base import MixerConfig
-    from attnlab.attention.registry import build_mixer
-    from attnlab.positional.registry import build_positional
-
     cfg = MixerConfig(d_model=15, n_heads=3, n_kv_heads=3, head_dim=5, n_layers=1, max_seq_len=8)
     pos = build_positional("nope", d_model=15, n_heads=3, head_dim=5, max_seq_len=8)
     with pytest.raises(ValueError, match="head_dim"):

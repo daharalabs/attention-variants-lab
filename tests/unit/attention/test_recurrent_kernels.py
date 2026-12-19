@@ -111,9 +111,10 @@ def test_delta_recurrent_equals_chunked_equals_naive(decay):  # (#9)
     torch.testing.assert_close(s_chk, s_rec, atol=ATOL, rtol=0)
 
 
+@pytest.mark.parametrize("decay", [None, "scalar", "vector"])
 @pytest.mark.parametrize("T,C", [(13, 4), (1, 4), (16, 16), (31, 8)])
-def test_chunked_matches_recurrent_odd_lengths(T, C):  # Review Focus 1
-    q, k, v, beta, ld = make_inputs(T, "vector", seed=T)
+def test_chunked_matches_recurrent_odd_lengths(T, C, decay):  # Review Focus 1
+    q, k, v, beta, ld = make_inputs(T, decay, seed=T)
     S0 = torch.randn(B, H, DK, DV, dtype=torch.float64)
     o_r, s_r = gated_linear_recurrent(q, k, v, ld, S0)
     o_c, s_c = gated_linear_chunked(q, k, v, ld, S0, chunk_size=C)
