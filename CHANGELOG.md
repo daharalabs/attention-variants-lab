@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `scripts/modal_gpu_tests.py` runs the `gpu`-marked tests (the flash-linear-attention
+  equivalence checks) on one Modal H100: one attempt, at most 10 minutes (#29).
 - README figures, generated from the repository's own mixers, caches and knowledge-base
   registry by `scripts/make_figures.py` (`make figures`): a hero animation of the allowed-key
   matrices, a launch-date timeline, one decode animation per family (softmax, latent, window,
