@@ -23,10 +23,18 @@ to be matched, read from that release's source:
 - ``chunk_delta_rule`` asserts its inputs are not float32, so that kernel is only compared in
   bfloat16.
 - Final state is ``[B, H, d_k, d_v]`` on both sides (``state_v_first`` stays ``False``).
+
+Float32 precision. Triton computes float32 ``tl.dot`` in TF32 by default, which ``torch``'s
+``allow_tf32`` does not control. Measured on an H100 (issue #29), float32 ``linear_attn``
+was off from a float64 run of our kernel by up to 9.3e-3 under TF32 (no decay, so the sums grow)
+and by 2.0e-6 with IEEE float32; ours was within 1.7e-6 either way. So this module sets
+``TRITON_F32_DEFAULT=ieee`` when imported, before any ``fla`` kernel compiles, and keeps the
+float32 tolerance at 1e-3. An explicit value in the environment is left alone.
 """
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 
 import pytest
@@ -37,6 +45,9 @@ from torch import Tensor
 from attnlab.attention._recurrent import delta_rule_chunked, gated_linear_chunked
 
 pytestmark = [pytest.mark.unit, pytest.mark.gpu]
+
+# Read by Triton when it compiles a kernel, so it must be set before the first fla call.
+os.environ.setdefault("TRITON_F32_DEFAULT", "ieee")
 
 B, T, H, D = 2, 128, 2, 64  # D is both d_k and d_v
 DEVICE = "cuda"

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The GPU equivalence tests against flash-linear-attention now compile Triton's float32 dot
+  products in IEEE float32 (`TRITON_F32_DEFAULT=ieee`) instead of TF32, which put float32
+  `linear_attn` up to 9.3e-3 off a float64 reference (#29).
+
 ### Added
 
 - E1 proxy phase, the breadth benchmark run for free on a Mac (#11): `configs/e1_proxy_s.yaml`
