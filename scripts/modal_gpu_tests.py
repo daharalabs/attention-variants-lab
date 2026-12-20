@@ -16,11 +16,11 @@ visible, and pytest exits 0 when everything is skipped. So the remote function f
 ``torch.cuda.is_available()``, then reads pytest's JUnit report and fails the run if no test was
 collected or any test was skipped.
 
-Cost: one attempt, never retried, at most ``TIMEOUT_S`` of H100 time (10 min x 0.001192 USD/s,
-about 0.72 USD). That bound leaves out building the image (a CPU step that downloads the CUDA
+Cost: one attempt, never retried, at most ``TIMEOUT_S`` of H100 time (15 min x 0.001192 USD/s,
+about 1.07 USD). That bound leaves out building the image (a CPU step that downloads the CUDA
 build of torch), container start-up and Modal's CPU and memory charges. Triton compiles each
-kernel on first use, so expect a few minutes rather than seconds. Like every paid run, it waits
-for the owner's approval.
+kernel on first use: the first run (2026-12-20) took 8 minutes of pytest time. Like every
+paid run, it waits for the owner's approval.
 
 From the repository root::
 
@@ -35,7 +35,7 @@ import xml.etree.ElementTree as ET
 import modal
 
 GPU = "H100"
-TIMEOUT_S = 10 * 60
+TIMEOUT_S = 15 * 60
 REPO = "/root/repo"
 FLA_TESTS = "tests/unit/attention/test_fla_equivalence.py"
 JUNIT = "/tmp/gpu-tests.xml"
