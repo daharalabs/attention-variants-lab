@@ -232,5 +232,5 @@ includes both.
   storage, the grouped output projection and the paper's heavily compressed sibling (HCA) are
   not built.
 
-[Unreleased]: https://github.com/sourav-dhar/attention-variants-lab/compare/v0.2.0...HEAD
-[0.2.0]: https://github.com/sourav-dhar/attention-variants-lab/releases/tag/v0.2.0
+[Unreleased]: https://github.com/daharalabs/attention-variants-lab/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/daharalabs/attention-variants-lab/releases/tag/v0.2.0

@@ -10,7 +10,7 @@ You need [uv](https://docs.astral.sh/uv/) (0.13 or newer). Python 3.11 or newer 
 `.python-version` pins 3.12 for local work.
 
 ```bash
-git clone https://github.com/sourav-dhar/attention-variants-lab.git
+git clone https://github.com/daharalabs/attention-variants-lab.git
 cd attention-variants-lab
 make setup        # uv sync --all-groups, then installs the pre-commit hooks
 make lint test    # must pass before you open a PR

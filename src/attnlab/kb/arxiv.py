@@ -23,7 +23,7 @@ from typing import Any
 API_URL = "https://export.arxiv.org/api/query"  # http:// 301-redirects here
 MAX_BATCH = 50
 MIN_DELAY_S = 3.0
-USER_AGENT = "attnlab-kb-date-checker (https://github.com/sourav-dhar/attention-variants-lab)"
+USER_AGENT = "attnlab-kb-date-checker (https://github.com/daharalabs/attention-variants-lab)"
 
 _NS = {"a": "http://www.w3.org/2005/Atom"}
 _VERSION_RE = re.compile(r"v\d+$")
