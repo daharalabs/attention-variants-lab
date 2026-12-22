@@ -41,9 +41,9 @@ modal = ["modal"]
 data = ["datasets>=3.0"]
 
 [project.urls]
-Homepage = "https://github.com/sourav-dhar/attention-variants-lab"
-Issues = "https://github.com/sourav-dhar/attention-variants-lab/issues"
-Changelog = "https://github.com/sourav-dhar/attention-variants-lab/blob/main/CHANGELOG.md"
+Homepage = "https://github.com/daharalabs/attention-variants-lab"
+Issues = "https://github.com/daharalabs/attention-variants-lab/issues"
+Changelog = "https://github.com/daharalabs/attention-variants-lab/blob/main/CHANGELOG.md"
 
 [dependency-groups]
 dev = [

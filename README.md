@@ -1,6 +1,6 @@
 # Attention Variants Lab
 
-[![CI](https://github.com/sourav-dhar/attention-variants-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/sourav-dhar/attention-variants-lab/actions/workflows/ci.yml)
+[![CI](https://github.com/daharalabs/attention-variants-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/daharalabs/attention-variants-lab/actions/workflows/ci.yml)
 
 <p align="center">
   <picture>
@@ -137,7 +137,7 @@ Registered with `attnlab.positional.registry.build_positional`.
 
 - **CSA** omits HCA (the paper's heavily compressed sibling), FP8 and FP4 storage, and the grouped output projection. It adds a DSA-style KL loss for its indexer, which the paper does not specify.
 - **DSA, NSA and MoBA** use reduced defaults scaled down to this lab's 1,024-token context (for example DSA `top_k=64`, where the paper uses 2048). The paper values stay available as arguments.
-- **No optimised kernels.** Every mixer is a readable reference implementation, built to show the numerics rather than to be fast. The equivalence tests against the `fla` GPU kernels are written but have not been run yet ([#29](https://github.com/sourav-dhar/attention-variants-lab/issues/29)).
+- **No optimised kernels.** Every mixer is a readable reference implementation, built to show the numerics rather than to be fast. The equivalence tests against the `fla` GPU kernels are written but have not been run yet ([#29](https://github.com/daharalabs/attention-variants-lab/issues/29)).
 - **Experiments** have not run. The recall scorers (MQAR and passkey accuracy) exist and are tested on small models, and the training loop can train on synthetic MQAR; the benchmarks are planned.
 
 ## Quickstart
