@@ -74,6 +74,13 @@ All experiments share one harness: a pre-norm decoder (RMSNorm, SwiGLU, no biase
 - **Metrics:** validation loss at train length; loss vs. token position out to 4×–16× train length (length generalisation); MQAR accuracy; passkey retrieval; training tokens/s; decode tokens/s and **measured** KV/state bytes per token; peak memory.
 - **Done when:** a leaderboard table with mean ± std over seeds, and a cost-vs-quality scatter (KV bytes/token vs. loss).
 
+**Proxy phase (owner, 2026-12-24).** E1 runs first as free proxy runs on the Mac (Apple M6, MPS), in place of the full-size Modal batch.
+- **Scales.** Proxy-S: d 256 × 4 layers, about 3.8M non-embedding parameters, 25M tokens per run, all 28 arms (`configs/e1_arms.yaml`). Proxy-M: d 384 × 6 layers, about 12.8M non-embedding parameters, 50M tokens per run, 8 of the arms. Context 1,024.
+- **Learning rate and seeds.** At Proxy-S each family's representative is tried at 1e-3, 2e-3 and 4e-3 on seed 0; the LR with the lowest final validation loss is used for the whole family, on seeds 0 and 1. Proxy-M is not swept: it uses the Proxy-S choice × 256/384 (the 1/width rule for Adam on hidden matrices).
+- **Rank stability.** Proxy-M checks that the ranking holds as the model grows: report the Spearman rank correlation between the two scales over the arms run at both.
+- **Confirmation.** Later, and priced and approved like any paid run: the top 5 plus the MHA baseline at 30M on Modal, one seed. One seed checks the proxy ranking; it is not a ranking of its own (Section 2).
+- **Labelling.** Every reported number names its scale, and arms within seed noise of each other are reported as ties.
+
 ### 6.2 E2 — The Depth Delusion, replicated
 
 The paper claims a critical depth `D_crit ≈ 2.43 · ln W` (also stated as `D_crit ∝ W^0.44`) beyond which adding layers raises loss. Its headline evidence at W = 512 is a 0.033-nat gap (16L 3.435 vs 24L 3.468) from a single seed, with the deeper model also 25% larger, and a partial recovery at 32L.
@@ -137,3 +144,4 @@ The paper claims a critical depth `D_crit ≈ 2.43 · ln W` (also stated as `D_c
 - **Design approved** as written above.
 - **Compute:** the recommended plan. Sweeps use ≈30M-parameter models on ≈100M tokens each on Modal (estimate ~$40–60), and the top ~5 mechanisms plus the baseline re-run at ≈125M as the scale check (estimate ~$25–35). The Mac handles development, tests, E5 and the synthetic MQAR runs. Each paid batch is still priced and approved before it starts (Section 9).
 - **Model size counts non-embedding parameters (owner, 2026-12-19).** With the GPT-2 vocabulary, a 30M-total model at d = 384 is about 19M of tied embedding and only about 10.6M in the layers where mechanisms differ. "≈30M" therefore means ≈30M non-embedding parameters. Per-token compute is roughly 3× the 30M-total model, so the E1 batch is re-priced before approval. Results report both counts.
+- **E1 runs as a proxy phase first (owner, 2026-12-24).** Free Mac runs at two small scales (Section 6.1), then a paid 30M confirmation of the top 5 plus the baseline.
