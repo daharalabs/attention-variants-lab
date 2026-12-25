@@ -9,7 +9,7 @@
 # pure-PyTorch reference kernels, so their speeds measure those, not production kernels.
 # Weight decay: projections only; the token embedding is not decayed (decay_token_embedding: false).
 # Per-arm micro-batch changes keep tokens per update fixed (halve batch_size, double grad_accum).
-# Only the proxy_m_arms of e1_arms.yaml run here, at each family's Proxy-S LR x 256/384.
+# Only the proxy_m_arms of e1_arms.yaml run here, one seed, at each family's Proxy-S LR x 256/384.
 # Prepare the data first (scripts/prepare_fineweb_edu.py), then from the repository root, after
 # the Proxy-S LR phase:
 #   uv run python scripts/run_sweep.py --scale m --phase seeds
