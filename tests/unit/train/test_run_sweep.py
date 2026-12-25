@@ -358,6 +358,27 @@ def test_execute_skips_runs_with_results_and_carries_on_after_a_failure(
     assert not sweep.failure_file(runs[1]).exists()
 
 
+def test_a_finished_run_keeps_only_its_final_checkpoint(
+    run_sweep: ModuleType, tmp_path: Path
+) -> None:
+    plan, sweep = run_sweep.load_plan(), _sweep(run_sweep, tmp_path)
+    good, bad = run_sweep.lr_runs(plan, ["mha"])[:2]
+    for run in (good, bad):
+        sweep.checkpoint_dir(run).mkdir(parents=True)
+        for name in ("step_250.pt", "final.pt"):
+            (sweep.checkpoint_dir(run) / name).write_bytes(b"x")
+
+    def launcher(command: list[str], log: Path) -> int:
+        if f"run={bad.name}" in command:
+            return 1
+        _write_result(sweep, good)
+        return 0
+
+    run_sweep.execute(sweep, [good, bad], launcher=launcher)
+    assert [p.name for p in sweep.checkpoint_dir(good).iterdir()] == ["final.pt"]
+    assert len(list(sweep.checkpoint_dir(bad).iterdir())) == 2  # a failed run can still resume
+
+
 def test_a_stale_result_is_reported_and_left_alone(run_sweep: ModuleType, tmp_path: Path) -> None:
     plan, sweep = run_sweep.load_plan(), _sweep(run_sweep, tmp_path)
     run = run_sweep.lr_runs(plan, ["mha"])[0]
