@@ -61,5 +61,12 @@ def test_sweep_trains_skips_and_records_divergence(
     model = DecoderLM(load_config(config, sweep.overrides(good)).model)
     assert load_checkpoint(final, model=model)[0] == 4
 
-    second = run_sweep.execute(sweep, [good], allow_dirty=True)
+    launched_at = json.loads((sweep.checkpoint_dir(good) / "launch.json").read_text())
+    assert (
+        launched_at["git_commit"] == json.loads(sweep.result_file(good).read_text())["git_commit"]
+    )
+
+    second = run_sweep.execute(sweep, [bad, good], allow_dirty=True)
     assert second.skipped == [good.name] and not second.done
+    assert [name for name, _ in second.failed] == [bad.name]
+    assert second.failed[0][1].startswith("diverged on an earlier launch")

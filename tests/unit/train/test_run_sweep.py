@@ -6,9 +6,14 @@ a fake launcher.
 
 from __future__ import annotations
 
+import fcntl
+import hashlib
 import importlib.util
 import json
+import os
 import sys
+import threading
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from types import ModuleType
@@ -23,6 +28,7 @@ pytestmark = pytest.mark.unit
 
 ROOT = Path(__file__).resolve().parents[3]
 CLEAN = {"commit": "c0ffee", "dirty": False}
+DATA_SHA = "d" * 64  # what the data on disk hashes to; CI has no data/ directory
 
 
 @pytest.fixture
@@ -34,6 +40,9 @@ def run_sweep(monkeypatch: pytest.MonkeyPatch) -> Iterator[ModuleType]:
     monkeypatch.setitem(sys.modules, "run_sweep", module)
     spec.loader.exec_module(module)
     monkeypatch.setattr(module, "git_info", lambda *a, **k: dict(CLEAN))
+    # kept under another name for the test of the function itself
+    monkeypatch.setattr(module, "real_data_sha256", module.data_sha256, raising=False)
+    monkeypatch.setattr(module, "data_sha256", lambda planned: DATA_SHA)
     yield module
 
 
@@ -65,7 +74,7 @@ def _write_result(
         "device": "mps",
         "torch_version": "0",
         "numpy_version": "0",
-        "data_meta_sha256": None,
+        "data_meta_sha256": DATA_SHA,
         "resumes": [],
         "metrics": {
             "final_train_loss": val_loss,
@@ -287,7 +296,7 @@ def test_dirty_or_broken_results_are_not_trusted(run_sweep: ModuleType, tmp_path
 
 
 def _fail(run_sweep: ModuleType, sweep: Any, run: Any, last_line: str) -> Any:
-    def launcher(command: list[str], log: Path) -> int:
+    def launcher(command: list[str], log: Path, lock: int) -> int:
         log.parent.mkdir(parents=True, exist_ok=True)
         log.write_text(f"Traceback (most recent call last):\n{last_line}\n", encoding="utf-8")
         return 1
@@ -341,7 +350,7 @@ def test_execute_skips_runs_with_results_and_carries_on_after_a_failure(
     _write_result(sweep, runs[0])
     launched: list[str] = []
 
-    def launcher(command: list[str], log: Path) -> int:
+    def launcher(command: list[str], log: Path, lock: int) -> int:
         run = next(r for r in runs if f"run={r.name}" in command)
         launched.append(run.name)
         log.parent.mkdir(parents=True, exist_ok=True)
@@ -359,7 +368,7 @@ def test_execute_skips_runs_with_results_and_carries_on_after_a_failure(
     assert str(sweep.log_file(runs[1])) in summary.text()
 
     # A second invocation retries only the failed run, and clears its failure record.
-    def retry(command: list[str], log: Path) -> int:
+    def retry(command: list[str], log: Path, lock: int) -> int:
         _write_result(sweep, runs[1])
         return 0
 
@@ -369,14 +378,20 @@ def test_execute_skips_runs_with_results_and_carries_on_after_a_failure(
     assert not sweep.failure_file(runs[1]).exists()
 
 
-def _checkpoints(sweep: Any, run: Any) -> Path:
+def _checkpoints(sweep: Any, run: Any, launched_at: str | None = "c0ffee") -> Path:
     """A periodic and a final checkpoint for ``run``, in the trainer's layout but tiny."""
     directory: Path = sweep.checkpoint_dir(run)
     directory.mkdir(parents=True)
     blob = {"model": {"w": torch.ones(4)}, "optimizer": {}, "step": 1, "config": {}}
     for name in ("step_250.pt", "final.pt"):
         torch.save(blob, directory / name)
+    if launched_at is not None:
+        (directory / "launch.json").write_text(json.dumps({"git_commit": launched_at}))
     return directory
+
+
+def _checkpoint_names(directory: Path) -> list[str]:
+    return sorted(p.name for p in directory.glob("*.pt"))
 
 
 def _keys(path: Path) -> set[str]:
@@ -392,7 +407,7 @@ def test_a_run_with_its_result_keeps_only_a_slim_final_checkpoint(
         _checkpoints(sweep, run)
     _write_result(sweep, earlier)  # finished, but the sweep stopped before tidying it
 
-    def launcher(command: list[str], log: Path) -> int:
+    def launcher(command: list[str], log: Path, lock: int) -> int:
         if f"run={bad.name}" in command:
             return 1
         _write_result(sweep, good)
@@ -400,9 +415,9 @@ def test_a_run_with_its_result_keeps_only_a_slim_final_checkpoint(
 
     run_sweep.execute(sweep, [good, bad, earlier], launcher=launcher)
     for run in (good, earlier):
-        assert [p.name for p in sweep.checkpoint_dir(run).iterdir()] == ["final.pt"]
+        assert _checkpoint_names(sweep.checkpoint_dir(run)) == ["final.pt"]
         assert _keys(sweep.checkpoint_dir(run) / "final.pt") == {"model", "step", "config"}
-    assert len(list(sweep.checkpoint_dir(bad).iterdir())) == 2  # a failed run can still resume
+    assert len(_checkpoint_names(sweep.checkpoint_dir(bad))) == 2  # it can still resume
     assert "optimizer" in _keys(sweep.checkpoint_dir(bad) / "final.pt")
 
 
@@ -436,7 +451,7 @@ def test_a_tree_that_turns_dirty_stops_the_sweep(
     plan, sweep = run_sweep.load_plan(), _sweep(run_sweep, tmp_path)
     runs = run_sweep.lr_runs(plan, ["mha"])
 
-    def launcher(command: list[str], log: Path) -> int:
+    def launcher(command: list[str], log: Path, lock: int) -> int:
         _write_result(sweep, runs[0])
         monkeypatch.setattr(run_sweep, "git_info", lambda *a, **k: {"commit": "c", "dirty": True})
         return 0
@@ -524,3 +539,260 @@ def test_smoke_runs_never_share_names_with_real_ones(
     assert run_sweep.main([*argv, *flag]) == 0
     out = capsys.readouterr().out
     assert out.count("experiment=e1_proxy_s_smoke") == 15
+
+
+# --- restarts --------------------------------------------------------------------------------
+
+
+def _never(*args: Any) -> int:
+    pytest.fail("launched")
+
+
+DIVERGED = "attnlab.train.loop.DivergedError: train loss is nan at step 7: the run diverged"
+
+
+def test_a_diverged_run_is_not_launched_again_until_its_record_is_deleted(
+    run_sweep: ModuleType, tmp_path: Path
+) -> None:
+    plan, sweep = run_sweep.load_plan(), _sweep(run_sweep, tmp_path)
+    run = run_sweep.Run(plan.arm("mha"), 4e-3, 0)
+    _fail(run_sweep, sweep, run, DIVERGED)
+    before = sweep.failure_file(run).read_text(encoding="utf-8")
+
+    summary = run_sweep.execute(sweep, [run], launcher=_never)
+    ((name, why),) = summary.failed
+    assert name == run.name and why.startswith("diverged on an earlier launch")
+    assert f"delete {sweep.failure_file(run)} to retry" in why and "outdated" not in why
+    assert sweep.failure_file(run).read_text(encoding="utf-8") == before
+
+    sweep.failure_file(run).unlink()
+    launched: list[str] = []
+
+    def launcher(command: list[str], log: Path, lock: int) -> int:
+        launched.append(run.name)
+        _write_result(sweep, run)
+        return 0
+
+    assert run_sweep.execute(sweep, [run], launcher=launcher).done == [run.name]
+    assert launched == [run.name]
+
+
+def test_an_interrupted_run_resumes_only_at_the_commit_that_started_it(
+    run_sweep: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plan, sweep = run_sweep.load_plan(), _sweep(run_sweep, tmp_path)
+    run = run_sweep.lr_runs(plan, ["mha"])[0]
+    directory = sweep.checkpoint_dir(run)
+
+    def interrupted(command: list[str], log: Path, lock: int) -> int:
+        (directory / "step_250.pt").write_bytes(b"x")
+        return -9
+
+    run_sweep.execute(sweep, [run], launcher=interrupted)
+    assert json.loads((directory / "launch.json").read_text()) == {"git_commit": "c0ffee"}
+    seen: list[str] = []
+
+    def record(command: list[str], log: Path, lock: int) -> int:
+        seen.append("launched")
+        return 1
+
+    run_sweep.execute(sweep, [run], launcher=record)  # same commit: resumed
+    assert seen == ["launched"]
+
+    monkeypatch.setattr(run_sweep, "git_info", lambda *a, **k: {"commit": "beef", "dirty": False})
+    ((_, why),) = run_sweep.execute(sweep, [run], launcher=_never).failed
+    assert "started at commit c0ffee and HEAD is beef" in why
+    assert f"delete {directory} to restart from scratch" in why
+    assert json.loads((directory / "launch.json").read_text()) == {"git_commit": "c0ffee"}
+
+
+def test_checkpoints_of_unknown_origin_are_not_resumed(
+    run_sweep: ModuleType, tmp_path: Path
+) -> None:
+    plan, sweep = run_sweep.load_plan(), _sweep(run_sweep, tmp_path)
+    run = run_sweep.lr_runs(plan, ["mha"])[0]
+    _checkpoints(sweep, run, launched_at=None)
+    ((_, why),) = run_sweep.execute(sweep, [run], launcher=_never).failed
+    assert "unknown commit" in why
+
+
+def test_a_run_that_left_no_checkpoint_starts_afresh_at_a_new_commit(
+    run_sweep: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plan, sweep = run_sweep.load_plan(), _sweep(run_sweep, tmp_path)
+    run = run_sweep.lr_runs(plan, ["mha"])[0]
+    _fail(run_sweep, sweep, run, "RuntimeError: a bug")
+    monkeypatch.setattr(run_sweep, "git_info", lambda *a, **k: {"commit": "beef", "dirty": False})
+    _fail(run_sweep, sweep, run, "RuntimeError: a bug")
+    launch_json = sweep.checkpoint_dir(run) / "launch.json"
+    assert json.loads(launch_json.read_text()) == {"git_commit": "beef"}
+
+
+# --- what an existing result is checked against ----------------------------------------------
+
+
+def test_a_result_from_other_data_is_not_skipped_or_chosen(
+    run_sweep: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plan, sweep = run_sweep.load_plan(), _sweep(run_sweep, tmp_path)
+    _lr_results(run_sweep, sweep, {"softmax": [3.0, 3.1, 3.2]})
+    run = run_sweep.Run(plan.arm("mha"), 1e-3, 0)
+    monkeypatch.setattr(run_sweep, "data_sha256", lambda planned: "e" * 64)
+    summary = run_sweep.execute(sweep, [run], launcher=_never)
+    assert not summary.skipped and "trained on other data" in summary.failed[0][1]
+    with pytest.raises(ValueError, match="trained on other data"):
+        run_sweep.choose_lr(plan, sweep, ["softmax"])
+
+    def unreadable(planned: dict[str, Any]) -> str:
+        raise FileNotFoundError("meta.json")
+
+    monkeypatch.setattr(run_sweep, "data_sha256", unreadable)
+    assert "cannot read the data" in run_sweep.execute(sweep, [run], launcher=_never).failed[0][1]
+
+
+def test_data_sha256_hashes_the_meta_file_of_the_planned_data(run_sweep: ModuleType) -> None:
+    fixture = ROOT / "tests" / "fixtures" / "tiny_corpus"
+    planned = {"data": {"data_dir": "tests/fixtures/tiny_corpus"}}  # relative to the repository
+    expected = hashlib.sha256((fixture / "meta.json").read_bytes()).hexdigest()
+    assert run_sweep.real_data_sha256(planned) == expected
+    assert run_sweep.real_data_sha256({"data": {"data_dir": None}}) is None
+
+
+def test_a_result_from_another_commit_is_used_with_a_warning(
+    run_sweep: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    plan, sweep = run_sweep.load_plan(), _sweep(run_sweep, tmp_path)
+    run = run_sweep.lr_runs(plan, ["mha"])[0]
+    _write_result(sweep, run)
+    assert run_sweep.execute(sweep, [run], launcher=_never).skipped == [run.name]
+    assert "warning" not in capsys.readouterr().err
+    monkeypatch.setattr(run_sweep, "git_info", lambda *a, **k: {"commit": "beef", "dirty": False})
+    assert run_sweep.execute(sweep, [run], launcher=_never).skipped == [run.name]
+    assert "made at commit c0ffee, HEAD is beef" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("outdated", ["commit", "config", "no config"])
+def test_an_outdated_diverged_record_is_reported_and_not_used(
+    run_sweep: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outdated: str
+) -> None:
+    plan, sweep = run_sweep.load_plan(), _sweep(run_sweep, tmp_path)
+    _lr_results(run_sweep, sweep, {"softmax": [3.0, 3.1, 3.2]})
+    run = run_sweep.Run(plan.arm("mha"), 4e-3, 0)
+    sweep.result_file(run).unlink()
+    _fail(run_sweep, sweep, run, DIVERGED)
+    assert run_sweep.choose_lr(plan, sweep, ["softmax"], exclude_diverged=True)
+
+    record = json.loads(sweep.failure_file(run).read_text(encoding="utf-8"))
+    if outdated == "commit":
+        record["git_commit"], why = "beef", "made at commit beef, HEAD is c0ffee"
+    elif outdated == "config":
+        record["config"]["train"]["eval_batches"], why = 1, "'train.eval_batches' differs"
+    else:
+        del record["config"]
+        why = "holds no config"
+    sweep.failure_file(run).write_text(json.dumps(record), encoding="utf-8")
+    with pytest.raises(ValueError, match="diverged record is outdated") as raised:
+        run_sweep.choose_lr(plan, sweep, ["softmax"], exclude_diverged=True)
+    assert why in str(raised.value)
+    ((_, message),) = run_sweep.execute(sweep, [run], launcher=_never).failed
+    assert "The record is outdated" in message  # still not launched by itself
+
+
+def test_a_fresh_result_that_fails_validation_keeps_its_checkpoints(
+    run_sweep: ModuleType, tmp_path: Path
+) -> None:
+    plan, sweep = run_sweep.load_plan(), _sweep(run_sweep, tmp_path)
+    run = run_sweep.lr_runs(plan, ["mha"])[0]
+
+    def launcher(command: list[str], log: Path, lock: int) -> int:
+        for name in ("step_250.pt", "final.pt"):
+            torch.save(
+                {"model": {}, "optimizer": {}, "step": 1, "config": {}},
+                sweep.checkpoint_dir(run) / name,
+            )
+        _write_result(sweep, run, dirty=True)
+        return 0
+
+    summary = run_sweep.execute(sweep, [run], launcher=launcher)
+    assert not summary.done
+    assert "dirty tree" in summary.failed[0][1] and "checkpoints kept" in summary.failed[0][1]
+    directory = sweep.checkpoint_dir(run)
+    assert _checkpoint_names(directory) == ["final.pt", "step_250.pt"]
+    assert "optimizer" in _keys(directory / "final.pt")
+
+
+def test_a_stale_result_says_what_to_delete(run_sweep: ModuleType, tmp_path: Path) -> None:
+    plan, sweep = run_sweep.load_plan(), _sweep(run_sweep, tmp_path)
+    run = run_sweep.lr_runs(plan, ["mha"])[0]
+    path = _write_result(sweep, run, train_changes={"max_steps": 20})
+    hint = f"delete {path} and {sweep.checkpoint_dir(run)}"
+    assert hint in run_sweep.execute(sweep, [run], launcher=_never).failed[0][1]
+    with pytest.raises(ValueError) as raised:
+        run_sweep.choose_lr(plan, sweep, ["softmax"])
+    assert hint in str(raised.value)
+
+
+# --- the lock --------------------------------------------------------------------------------
+
+
+def _is_locked(directory: Path) -> bool:
+    handle = os.open(directory / "run.lock", os.O_RDWR)
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    finally:
+        os.close(handle)
+    return False
+
+
+def test_a_locked_run_is_left_to_its_holder(run_sweep: ModuleType, tmp_path: Path) -> None:
+    plan, sweep = run_sweep.load_plan(), _sweep(run_sweep, tmp_path)
+    held, free = run_sweep.lr_runs(plan, ["mha"])[:2]
+
+    def launcher(command: list[str], log: Path, lock: int) -> int:
+        assert _is_locked(sweep.checkpoint_dir(free))  # locked while it trains
+        _write_result(sweep, free)
+        return 0
+
+    with run_sweep.run_lock(sweep.checkpoint_dir(held)):
+        summary = run_sweep.execute(sweep, [held, free], launcher=launcher)
+    assert summary.done == [free.name]  # the sweep carries on
+    ((name, why),) = summary.failed
+    assert name == held.name and f"runner PID {os.getpid()}" in why
+    assert not _is_locked(sweep.checkpoint_dir(held))
+    assert not _is_locked(sweep.checkpoint_dir(free))  # a leftover lock file holds nothing
+
+
+def test_an_orphaned_training_process_keeps_the_run_locked(
+    run_sweep: ModuleType, tmp_path: Path
+) -> None:
+    directory, release = tmp_path / "ckpt", tmp_path / "release"
+    started = tmp_path / "started"
+    child = (
+        "import pathlib, sys, time\n"
+        "pathlib.Path(sys.argv[1]).touch()\n"
+        "while not pathlib.Path(sys.argv[2]).exists(): time.sleep(0.01)\n"
+    )
+    command = [sys.executable, "-c", child, str(started), str(release)]
+    with run_sweep.run_lock(directory) as lock:
+        inherited = os.dup(lock)
+        thread = threading.Thread(
+            target=run_sweep.launch, args=(command, tmp_path / "log", inherited)
+        )
+        thread.start()
+        deadline = time.monotonic() + 30
+        while not started.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert started.exists()
+        os.close(inherited)
+    # The runner's descriptors are closed, as if it had died; the child still holds the lock.
+    try:
+        assert _is_locked(directory)
+    finally:
+        release.touch()
+        thread.join(timeout=30)
+    assert not _is_locked(directory)
