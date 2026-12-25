@@ -14,8 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `configs/e1_arms.yaml`, the 28 arms with their LR grid, family representatives and seeds; and
   `scripts/run_sweep.py`, a resumable local sweep runner. It skips finished runs, picks each
   family's LR from the sweep's result files, refuses a tree with uncommitted code, records
-  failed and diverged runs, and keeps smoke runs under a separate experiment name. The design
-  doc (§6.1) describes the phase. No results yet.
+  failed and diverged runs, and keeps smoke runs under a separate experiment name. Proxy-S
+  runs seeds 0 and 1 (KDA seed 0 only), Proxy-M seed 0 only, and the slow arms run last. The
+  design doc (§6.1) describes the phase. No results yet.
+- Checkpoints: `slim_checkpoint` rewrites a finished run's checkpoint to its weights, config
+  and step (about a third of the size), and the sweep runner applies it once a run has its
+  result. Resuming from a slimmed checkpoint is refused with a clear error.
 - A modified tracked file under `results/` or `logs/` no longer marks a run `git_dirty`: run
   outputs do not change what a run executes.
 - `scripts/modal_gpu_tests.py` runs the `gpu`-marked tests (the flash-linear-attention

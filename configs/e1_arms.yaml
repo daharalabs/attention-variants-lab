@@ -7,6 +7,7 @@
 #   {ffn_matched_mqa}  the multiple of 64 for model.ffn_hidden that brings MHA's non-embedding
 #                      parameter count closest to MQA's at that scale (found by building models)
 # Recurrent mixers accept only model.positional=nope. RoPE with MHA is the mha arm itself.
+# An arm may set its own `seeds`, which then replace the scale's list at every scale.
 
 arms:
   # softmax
@@ -37,7 +38,13 @@ arms:
   - name: gated_deltanet
     family: recurrent
     overrides: [model.mixer=gated_deltanet, model.positional=nope]
-  - {name: kda, family: recurrent, overrides: [model.mixer=kda, model.positional=nope]}
+  # One seed: the pure-PyTorch KDA kernels ran at 392 tok/s on MPS at Proxy-S (2026-12-25, Mac
+  # under load, on battery), about 17.7 h a seed, against 22,748 tok/s for mha and 7,669 for
+  # gated_deltanet in the same probe.
+  - name: kda
+    family: recurrent
+    overrides: [model.mixer=kda, model.positional=nope]
+    seeds: [0]
   # positional schemes with MHA
   - {name: mha_alibi, family: softmax, overrides: [model.positional=alibi]}
   - {name: mha_learned, family: softmax, overrides: [model.positional=learned]}
@@ -58,7 +65,14 @@ lr_representative:
   sparse: dsa
   recurrent: gated_deltanet
 
-seeds: [0, 1]
+# Seeds of the phase `seeds` runs, per scale. Proxy-M is a rank check, so it runs one seed.
+seeds:
+  s: [0, 1]
+  m: [0]
+
+# Slow arms, run after everything else of a phase, in this order. MPS at Proxy-S in the probe
+# above: mha_shaw 5,912 tok/s, kda 392 tok/s.
+run_last: [mha_shaw, kda]
 
 # The arms repeated at Proxy-M for the rank-stability check.
 proxy_m_arms: [mha, gqa, mla, sliding_window, dsa, nsa, gated_deltanet, linear]

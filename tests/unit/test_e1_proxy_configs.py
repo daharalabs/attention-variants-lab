@@ -109,7 +109,9 @@ def test_the_plan_lists_28_arms_by_family() -> None:
         "recurrent": 5,
     }
     assert PLAN.lr_grid == (1e-3, 2e-3, 4e-3)
-    assert PLAN.seeds == (0, 1)
+    assert PLAN.seeds == {"s": (0, 1), "m": (0,)}
+    assert {a.name: a.seeds for a in PLAN.arms if a.seeds is not None} == {"kda": (0,)}
+    assert PLAN.run_last == ("mha_shaw", "kda")
     assert PLAN.lr_representative == {
         "softmax": "mha",
         "window": "sliding_window",

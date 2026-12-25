@@ -76,10 +76,10 @@ All experiments share one harness: a pre-norm decoder (RMSNorm, SwiGLU, no biase
 
 **Proxy phase (owner, 2026-12-24).** E1 runs first as free proxy runs on the Mac (Apple M6, MPS), in place of the full-size Modal batch.
 - **Scales.** Proxy-S: d 256 × 4 layers, about 3.8M non-embedding parameters, 25M tokens per run, all 28 arms (`configs/e1_arms.yaml`). Proxy-M: d 384 × 6 layers, about 12.8M non-embedding parameters, 50M tokens per run, 8 of the arms. Context 1,024.
-- **Learning rate and seeds.** At Proxy-S each family's representative is tried at 1e-3, 2e-3 and 4e-3 on seed 0; the LR with the lowest final validation loss is used for the whole family, on seeds 0 and 1. Proxy-M is not swept: it uses the Proxy-S choice × 256/384 (the 1/width rule for Adam on hidden matrices).
-- **Rank stability.** Proxy-M checks that the ranking holds as the model grows: report the Spearman rank correlation between the two scales over the arms run at both.
+- **Learning rate and seeds.** At Proxy-S each family's representative is tried at 1e-3, 2e-3 and 4e-3 on seed 0; the LR with the lowest final validation loss is used for the whole family, on seeds 0 and 1. KDA runs seed 0 only (its pure-PyTorch kernels are far slower on MPS than the other arms). Proxy-M runs seed 0 only and is not swept: it uses the Proxy-S choice × 256/384 (the 1/width rule for Adam on hidden matrices).
+- **Rank stability.** Proxy-M checks that the ranking holds as the model grows: report the Spearman rank correlation between the two scales over the arms run at both. With one seed at Proxy-M this checks the ordering; it carries no seed noise of its own.
 - **Confirmation.** Later, and priced and approved like any paid run: the top 5 plus the MHA baseline at 30M on Modal, one seed. One seed checks the proxy ranking; it is not a ranking of its own (Section 2).
-- **Labelling.** Every reported number names its scale, and arms within seed noise of each other are reported as ties.
+- **Labelling.** Every reported number names its scale, and arms within seed noise of each other are reported as ties. A number from a single seed is labelled as one.
 
 ### 6.2 E2 — The Depth Delusion, replicated
 

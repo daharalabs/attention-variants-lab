@@ -1,7 +1,8 @@
 """``scripts/run_sweep.py`` against the real training command line, on the fixture corpus.
 
-A two-run sweep of a tiny model: the results appear, a second pass skips them, and a run that
-diverges is recorded as diverged (the runner reads that from the subprocess's traceback).
+A two-run sweep of a tiny model: the results appear, the finished run's checkpoint is slimmed
+and still loads, a second pass skips the run, and a run that diverges is recorded as diverged
+(the runner reads that from the subprocess's traceback).
 """
 
 from __future__ import annotations
@@ -13,7 +14,12 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
+import torch
 import yaml
+
+from attnlab.models.decoder import DecoderLM
+from attnlab.train.checkpoint import load_checkpoint
+from attnlab.train.config import load_config
 
 pytestmark = pytest.mark.integration
 
@@ -49,6 +55,11 @@ def test_sweep_trains_skips_and_records_divergence(
     assert [name for name, _ in first.failed] == [bad.name]
     record = json.loads(sweep.failure_file(bad).read_text(encoding="utf-8"))
     assert record["status"] == "diverged", record
+
+    final = sweep.checkpoint_dir(good) / "final.pt"
+    assert set(torch.load(final, weights_only=True)) == {"model", "step", "config"}
+    model = DecoderLM(load_config(config, sweep.overrides(good)).model)
+    assert load_checkpoint(final, model=model)[0] == 4
 
     second = run_sweep.execute(sweep, [good], allow_dirty=True)
     assert second.skipped == [good.name] and not second.done

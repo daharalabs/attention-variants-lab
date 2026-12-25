@@ -17,7 +17,9 @@ Mac from sleeping through the sweep.
 
 Each run is ``python -m attnlab.train ... --resume latest`` named ``<arm>_lr<lr>_seed<seed>``,
 so the sweep can be stopped and started again at any time: a run with a result file is
-skipped, an interrupted one continues from its last checkpoint. Files, under
+skipped, an interrupted one continues from its last checkpoint. Phase ``seeds`` runs the
+scale's seeds (``seeds.s``, ``seeds.m``; an arm's own ``seeds`` replace them), all arms of one
+seed before the next, with the slow ``run_last`` arms after everything else. Files, under
 ``--results-root`` (default: the repository root; a relative path is relative to it)::
 
     results/<experiment>/<run>.json          what training wrote
@@ -26,8 +28,10 @@ skipped, an interrupted one continues from its last checkpoint. Files, under
     logs/<experiment>/<run>.log              the run's stdout and stderr (git-ignored)
     checkpoints/<experiment>/<run>/          checkpoints (git-ignored)
 
-When a run has written its result, the runner deletes its periodic ``step_<n>.pt`` files and
-keeps ``final.pt`` (what evaluation loads), which halves what a sweep leaves on disk.
+Once a run has its result, the runner deletes its periodic ``step_<n>.pt`` files and rewrites
+``final.pt`` to the weights, config and step only, which is what evaluation and ``init_from``
+load. That leaves about a third of one checkpoint per run on disk. A slimmed checkpoint cannot
+be resumed from: to train a finished run again, delete its result and its checkpoint directory.
 
 Phase ``seeds`` picks each family's LR with the lowest ``metrics.final_val_loss`` of its
 representative's LR runs. It never picks from an incomplete grid: a missing or failed run is
@@ -55,6 +59,7 @@ import dataclasses
 import json
 import math
 import os
+import pickle
 import re
 import shlex
 import subprocess
@@ -71,6 +76,7 @@ import yaml
 import attnlab.attention  # noqa: F401  (imports every mixer module, which registers it)
 from attnlab.models.config import ModelConfig
 from attnlab.models.decoder import DecoderLM
+from attnlab.train.checkpoint import slim_checkpoint
 from attnlab.train.config import RunConfig, load_config
 from attnlab.train.results import git_info, validate_run_result
 
@@ -93,11 +99,15 @@ Launcher = Callable[[list[str], Path], int]
 
 @dataclass(frozen=True)
 class Arm:
-    """One E1 arm: its name in run names, its family and its config overrides."""
+    """One E1 arm: its name in run names, its family and its config overrides.
+
+    ``seeds`` is the arm's own seed list; ``None`` means the scale's list.
+    """
 
     name: str
     family: str
     overrides: tuple[str, ...]
+    seeds: tuple[int, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -107,8 +117,12 @@ class SweepPlan:
     arms: tuple[Arm, ...]
     lr_grid: tuple[float, ...]  # Proxy-S
     lr_representative: dict[str, str]
-    seeds: tuple[int, ...]
+    seeds: dict[str, tuple[int, ...]]  # per scale
     proxy_m_arms: tuple[str, ...]
+    run_last: tuple[str, ...]  # slow arms, run at the end of a phase, in this order
+
+    def arm_seeds(self, arm: Arm, scale: str) -> tuple[int, ...]:
+        return self.seeds[scale] if arm.seeds is None else arm.seeds
 
     def arm(self, name: str) -> Arm:
         for arm in self.arms:
@@ -222,13 +236,22 @@ class Summary:
 def load_plan(path: Path = ARMS_FILE) -> SweepPlan:
     """Read and check the arm list and sweep plan; raise ``ValueError`` if it is inconsistent."""
     raw = yaml.safe_load(path.read_text(encoding="utf-8"))
-    arms = tuple(Arm(a["name"], a["family"], tuple(a["overrides"])) for a in raw["arms"])
+    arms = tuple(
+        Arm(
+            a["name"],
+            a["family"],
+            tuple(a["overrides"]),
+            tuple(a["seeds"]) if "seeds" in a else None,
+        )
+        for a in raw["arms"]
+    )
     plan = SweepPlan(
         arms=arms,
         lr_grid=tuple(float(lr) for lr in raw["lr_grid"]["s"]),
         lr_representative=dict(raw["lr_representative"]),
-        seeds=tuple(raw["seeds"]),
+        seeds={scale: tuple(raw["seeds"][scale]) for scale in SCALE_CONFIGS},
         proxy_m_arms=tuple(raw["proxy_m_arms"]),
+        run_last=tuple(raw["run_last"]),
     )
     names = [a.name for a in arms]
     if len(set(names)) != len(names):
@@ -240,12 +263,15 @@ def load_plan(path: Path = ARMS_FILE) -> SweepPlan:
         rep = plan.lr_representative.get(family)
         if rep is None or plan.arm(rep).family != family:
             raise ValueError(f"{path.name}: family {family!r} needs a representative of its own")
-    for name in plan.proxy_m_arms:
+    for name in (*plan.proxy_m_arms, *plan.run_last):
         plan.arm(name)
+    if len(set(plan.run_last)) != len(plan.run_last):
+        raise ValueError(f"{path.name}: run_last names an arm twice")
     if len({format_lr(lr) for lr in plan.lr_grid}) != len(plan.lr_grid) or not plan.lr_grid:
         raise ValueError(f"{path.name}: lr_grid.s must hold distinct learning rates")
-    if len(set(plan.seeds)) != len(plan.seeds) or not plan.seeds:
-        raise ValueError(f"{path.name}: seeds must be distinct")
+    for seeds in [*plan.seeds.values(), *(a.seeds for a in arms if a.seeds is not None)]:
+        if not seeds or len(set(seeds)) != len(seeds):
+            raise ValueError(f"{path.name}: every seed list must hold distinct seeds")
     if raw["proxy_m_lr_rule"] != PROXY_M_LR_RULE:
         raise ValueError(f"{path.name}: the only proxy_m_lr_rule is {PROXY_M_LR_RULE!r}")
     return plan
@@ -313,6 +339,7 @@ def select_arms(plan: SweepPlan, scale: str, names: Sequence[str] | None) -> lis
 def lr_runs(plan: SweepPlan, names: Sequence[str] | None = None) -> list[Run]:
     """The LR phase: each family's representative x each grid LR, seed 0."""
     reps = [plan.lr_representative[f] for f in FAMILIES if f in plan.lr_representative]
+    reps.sort(key=lambda rep: _slowness(plan, rep))  # a slow representative goes last
     for name in names or []:
         if name not in reps:
             raise ValueError(
@@ -326,9 +353,27 @@ def lr_runs(plan: SweepPlan, names: Sequence[str] | None = None) -> list[Run]:
     ]
 
 
-def seed_runs(plan: SweepPlan, arms: Sequence[Arm], choice: dict[str, Any]) -> list[Run]:
-    """The seeds phase: every arm at its family's LR, all arms of seed 0 before seed 1."""
-    return [Run(arm, choice[arm.family]["lr"], seed) for seed in plan.seeds for arm in arms]
+def _slowness(plan: SweepPlan, name: str) -> int:
+    """Sort key that moves the ``run_last`` arms behind every other one, in their listed order."""
+    return plan.run_last.index(name) + 1 if name in plan.run_last else 0
+
+
+def seed_runs(
+    plan: SweepPlan, scale: str, arms: Sequence[Arm], choice: dict[str, Any]
+) -> list[Run]:
+    """The seeds phase: every arm x its seeds at its family's LR.
+
+    All arms of one seed run before the next seed, so a whole single-seed picture comes first;
+    the ``run_last`` arms run after all of that, each with its seeds together.
+    """
+    seeds = sorted({s for arm in arms for s in plan.arm_seeds(arm, scale)})
+    runs = [
+        Run(arm, choice[arm.family]["lr"], seed)
+        for seed in seeds
+        for arm in arms
+        if seed in plan.arm_seeds(arm, scale)
+    ]
+    return sorted(runs, key=lambda run: _slowness(plan, run.arm.name))  # stable
 
 
 # --- reading results --------------------------------------------------------------------------
@@ -511,6 +556,22 @@ def _record_failure(sweep: Sweep, run: Run, code: int, output: str) -> str:
     return status
 
 
+def _tidy_checkpoints(sweep: Sweep, run: Run) -> None:
+    """A run with its result needs no resume state: drop periodic files, slim ``final.pt``.
+
+    A checkpoint that cannot be rewritten is left as it is, with a warning: the run is done.
+    """
+    directory = sweep.checkpoint_dir(run)
+    for periodic in directory.glob("step_*.pt"):
+        periodic.unlink()
+    final = directory / "final.pt"
+    if final.is_file():
+        try:
+            slim_checkpoint(final)
+        except (OSError, RuntimeError, KeyError, pickle.UnpicklingError) as exc:
+            print(f"warning: could not slim {final}: {exc}", file=sys.stderr, flush=True)
+
+
 def execute(
     sweep: Sweep,
     runs: Sequence[Run],
@@ -531,6 +592,7 @@ def execute(
             why = result_problem(path, planned, allow_dirty=allow_dirty)
             if why is None:
                 sweep.failure_file(run).unlink(missing_ok=True)
+                _tidy_checkpoints(sweep, run)  # in case the sweep stopped before doing it
                 summary.skipped.append(run.name)
             else:
                 summary.failed.append((run.name, f"{why} ({path})"))
@@ -546,8 +608,7 @@ def execute(
         code = launcher(sweep.command(run), log)
         if code == 0 and path.is_file():
             sweep.failure_file(run).unlink(missing_ok=True)
-            for periodic in sweep.checkpoint_dir(run).glob("step_*.pt"):
-                periodic.unlink()  # only there to resume from; the run is finished
+            _tidy_checkpoints(sweep, run)
             summary.done.append(run.name)
             continue
         output = ""
@@ -617,7 +678,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(f"LR {family}: {format_lr(entry['lr'])}{edge}")
             if not args.dry_run:
                 _write_json(sweep.results_dir() / "lr_choice.json", choice)
-            runs = seed_runs(plan, arms, choice)
+            runs = seed_runs(plan, args.scale, arms, choice)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

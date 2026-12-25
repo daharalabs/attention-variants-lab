@@ -15,6 +15,7 @@ from types import ModuleType
 from typing import Any
 
 import pytest
+import torch
 
 from attnlab.train.results import validate_run_result
 
@@ -222,13 +223,23 @@ def test_scale_choice_applies_the_width_ratio(run_sweep: ModuleType) -> None:
     assert choice["softmax"]["lr"] == 2e-3
 
 
-def test_seed_runs_skip_nothing_but_name_the_lr_run_alike(run_sweep: ModuleType) -> None:
+def test_seed_runs_follow_each_scale_and_arm_with_slow_arms_last(run_sweep: ModuleType) -> None:
     plan = run_sweep.load_plan()
     choice = {f: {"lr": 2e-3} for f in run_sweep.FAMILIES}
-    runs = run_sweep.seed_runs(plan, list(plan.arms), choice)
-    assert len(runs) == len({r.name for r in runs}) == 56
-    assert [r.seed for r in runs] == [0] * 28 + [1] * 28  # a whole seed 0 comes first
+    runs = run_sweep.seed_runs(plan, "s", list(plan.arms), choice)
+    assert len(runs) == len({r.name for r in runs}) == 55  # 27 arms x 2 seeds, kda x 1
+    assert [r.seed for r in runs[:52]] == [0] * 26 + [1] * 26  # a whole seed 0 comes first
+    assert [(r.arm.name, r.seed) for r in runs[-3:]] == [
+        ("mha_shaw", 0),
+        ("mha_shaw", 1),
+        ("kda", 0),
+    ]
     assert "mha_lr2e-3_seed0" in {r.name for r in run_sweep.lr_runs(plan)} & {r.name for r in runs}
+
+    middle = run_sweep.seed_runs(plan, "m", run_sweep.select_arms(plan, "m", None), choice)
+    assert [(r.arm.name, r.seed) for r in middle] == [(name, 0) for name in plan.proxy_m_arms]
+    kda = run_sweep.seed_runs(plan, "m", [plan.arm("kda")], choice)
+    assert [r.seed for r in kda] == [0]  # the arm's own list holds at every scale
 
 
 def test_missing_representative_runs_are_named(run_sweep: ModuleType, tmp_path: Path) -> None:
@@ -358,15 +369,28 @@ def test_execute_skips_runs_with_results_and_carries_on_after_a_failure(
     assert not sweep.failure_file(runs[1]).exists()
 
 
-def test_a_finished_run_keeps_only_its_final_checkpoint(
+def _checkpoints(sweep: Any, run: Any) -> Path:
+    """A periodic and a final checkpoint for ``run``, in the trainer's layout but tiny."""
+    directory: Path = sweep.checkpoint_dir(run)
+    directory.mkdir(parents=True)
+    blob = {"model": {"w": torch.ones(4)}, "optimizer": {}, "step": 1, "config": {}}
+    for name in ("step_250.pt", "final.pt"):
+        torch.save(blob, directory / name)
+    return directory
+
+
+def _keys(path: Path) -> set[str]:
+    return set(torch.load(path, weights_only=True))
+
+
+def test_a_run_with_its_result_keeps_only_a_slim_final_checkpoint(
     run_sweep: ModuleType, tmp_path: Path
 ) -> None:
     plan, sweep = run_sweep.load_plan(), _sweep(run_sweep, tmp_path)
-    good, bad = run_sweep.lr_runs(plan, ["mha"])[:2]
-    for run in (good, bad):
-        sweep.checkpoint_dir(run).mkdir(parents=True)
-        for name in ("step_250.pt", "final.pt"):
-            (sweep.checkpoint_dir(run) / name).write_bytes(b"x")
+    good, bad, earlier = run_sweep.lr_runs(plan, ["mha"])
+    for run in (good, bad, earlier):
+        _checkpoints(sweep, run)
+    _write_result(sweep, earlier)  # finished, but the sweep stopped before tidying it
 
     def launcher(command: list[str], log: Path) -> int:
         if f"run={bad.name}" in command:
@@ -374,9 +398,26 @@ def test_a_finished_run_keeps_only_its_final_checkpoint(
         _write_result(sweep, good)
         return 0
 
-    run_sweep.execute(sweep, [good, bad], launcher=launcher)
-    assert [p.name for p in sweep.checkpoint_dir(good).iterdir()] == ["final.pt"]
+    run_sweep.execute(sweep, [good, bad, earlier], launcher=launcher)
+    for run in (good, earlier):
+        assert [p.name for p in sweep.checkpoint_dir(run).iterdir()] == ["final.pt"]
+        assert _keys(sweep.checkpoint_dir(run) / "final.pt") == {"model", "step", "config"}
     assert len(list(sweep.checkpoint_dir(bad).iterdir())) == 2  # a failed run can still resume
+    assert "optimizer" in _keys(sweep.checkpoint_dir(bad) / "final.pt")
+
+
+def test_a_checkpoint_that_cannot_be_slimmed_is_left_with_a_warning(
+    run_sweep: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    plan, sweep = run_sweep.load_plan(), _sweep(run_sweep, tmp_path)
+    run = run_sweep.lr_runs(plan, ["mha"])[0]
+    final = _checkpoints(sweep, run) / "final.pt"
+    final.write_bytes(b"not a checkpoint")
+    _write_result(sweep, run)
+    summary = run_sweep.execute(sweep, [run], launcher=lambda *a: pytest.fail("launched"))
+    assert summary.skipped == [run.name] and not summary.failed
+    assert final.read_bytes() == b"not a checkpoint"
+    assert "could not slim" in capsys.readouterr().err
 
 
 def test_a_stale_result_is_reported_and_left_alone(run_sweep: ModuleType, tmp_path: Path) -> None:
@@ -445,8 +486,12 @@ def test_dry_run_prints_and_writes_nothing(
     argv = ["--scale", "m", "--phase", "seeds", "--dry-run", "--results-root", str(tmp_path)]
     assert run_sweep.main(argv) == 0
     out = capsys.readouterr().out
-    assert "16 planned run(s); nothing was run" in out
-    assert "mha_lr1.333e-3_seed1" in out and "--config configs/e1_proxy_m.yaml" in out
+    assert "8 planned run(s); nothing was run" in out
+    assert (
+        "mha_lr1.333e-3_seed0" in out
+        and "_seed1" not in out
+        and "--config configs/e1_proxy_m.yaml" in out
+    )
     assert sorted(tmp_path.rglob("*")) == before
 
 
@@ -468,7 +513,7 @@ def test_seeds_phase_writes_lr_choice_then_runs(
     )
     assert choice["window"]["proxy_s_lr"] == 4e-3
     assert choice["window"]["lr"] == pytest.approx(4e-3 * 256 / 384)
-    assert seen[0][0] == "e1_proxy_m" and len(seen[0][1]) == 16
+    assert seen[0][0] == "e1_proxy_m" and len(seen[0][1]) == 8
 
 
 @pytest.mark.parametrize("flag", [["--max-steps", "20"], ["--allow-dirty"]])
