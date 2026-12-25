@@ -1,0 +1,68 @@
+# The 28 arms of E1 and the proxy-phase sweep plan: the single source of truth for both.
+# scripts/run_sweep.py reads it; the scale configs are e1_proxy_s.yaml and e1_proxy_m.yaml.
+#
+# An arm is a name (used in run names), a family and a list of config overrides, as
+# `python -m attnlab.train --set` takes them. Two templates are filled in from the scale config:
+#   {half_heads}       n_heads // 2, at least 1
+#   {ffn_matched_mqa}  the multiple of 64 for model.ffn_hidden that brings MHA's non-embedding
+#                      parameter count closest to MQA's at that scale (found by building models)
+# Recurrent mixers accept only model.positional=nope. RoPE with MHA is the mha arm itself.
+
+arms:
+  # softmax
+  - {name: mha, family: softmax, overrides: []}
+  - {name: gqa, family: softmax, overrides: [model.mixer=gqa, "model.n_kv_heads={half_heads}"]}
+  - {name: mqa, family: softmax, overrides: [model.mixer=mqa, model.n_kv_heads=1]}
+  - {name: diff, family: softmax, overrides: [model.mixer=diff, "model.n_kv_heads={half_heads}"]}
+  - {name: gated_attention, family: softmax, overrides: [model.mixer=gated_attention]}
+  - {name: mha_param_matched, family: softmax, overrides: ["model.ffn_hidden={ffn_matched_mqa}"]}
+  # window
+  - {name: sliding_window, family: window, overrides: [model.mixer=sliding_window]}
+  - {name: sliding_window_sink, family: window, overrides: [model.mixer=sliding_window_sink]}
+  - {name: streaming_sink, family: window, overrides: [model.mixer=streaming_sink]}
+  - {name: sparse_fixed, family: window, overrides: [model.mixer=sparse_fixed]}
+  - {name: sparse_strided, family: window, overrides: [model.mixer=sparse_strided]}
+  # latent
+  - {name: mla, family: latent, overrides: [model.mixer=mla]}
+  # sparse
+  - {name: topk, family: sparse, overrides: [model.mixer=topk]}
+  - {name: moba, family: sparse, overrides: [model.mixer=moba]}
+  - {name: nsa, family: sparse, overrides: [model.mixer=nsa]}
+  - {name: dsa, family: sparse, overrides: [model.mixer=dsa]}
+  - {name: csa, family: sparse, overrides: [model.mixer=csa]}
+  # recurrent
+  - {name: linear, family: recurrent, overrides: [model.mixer=linear, model.positional=nope]}
+  - {name: gla, family: recurrent, overrides: [model.mixer=gla, model.positional=nope]}
+  - {name: deltanet, family: recurrent, overrides: [model.mixer=deltanet, model.positional=nope]}
+  - name: gated_deltanet
+    family: recurrent
+    overrides: [model.mixer=gated_deltanet, model.positional=nope]
+  - {name: kda, family: recurrent, overrides: [model.mixer=kda, model.positional=nope]}
+  # positional schemes with MHA
+  - {name: mha_alibi, family: softmax, overrides: [model.positional=alibi]}
+  - {name: mha_learned, family: softmax, overrides: [model.positional=learned]}
+  - {name: mha_nope, family: softmax, overrides: [model.positional=nope]}
+  - {name: mha_sinusoidal, family: softmax, overrides: [model.positional=sinusoidal]}
+  - {name: mha_t5, family: softmax, overrides: [model.positional=t5]}
+  - {name: mha_shaw, family: softmax, overrides: [model.positional=shaw]}
+
+# Learning rates tried for each family's representative (seed 0), per scale. Only Proxy-S is swept.
+lr_grid:
+  s: [1.0e-3, 2.0e-3, 4.0e-3]
+
+# The arm whose LR sweep picks the LR of its whole family.
+lr_representative:
+  softmax: mha
+  window: sliding_window
+  latent: mla
+  sparse: dsa
+  recurrent: gated_deltanet
+
+seeds: [0, 1]
+
+# The arms repeated at Proxy-M for the rank-stability check.
+proxy_m_arms: [mha, gqa, mla, sliding_window, dsa, nsa, gated_deltanet, linear]
+
+# Proxy-M is not swept: it uses each family's chosen Proxy-S LR x 256/384 (the 1/width rule for
+# Adam on hidden matrices; the two numbers are the d_model of the two scale configs).
+proxy_m_lr_rule: proxy_s_lr_x_width_ratio

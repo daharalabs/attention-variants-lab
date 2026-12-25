@@ -1,0 +1,49 @@
+# E1 Proxy-M: the middle size, to check that the Proxy-S ranking holds as the model grows.
+# Scale: about 12.8M non-embedding parameters (12,833,664; 32,132,352 with the tied GPT-2
+# embedding). Token budget: 1,526 updates x 32,768 tokens = 50,003,968 tokens.
+# d 384 x 6 layers x 6 heads of 64, SwiGLU 1344 (3.5 d). 6 layers, so 8-symbol hybrid patterns do
+# not build at this scale.
+# Every number from this config is a Proxy-M number: report it with its scale.
+# Throughput rule: never set mixer impl here or per arm; every softmax-family arm runs
+# impl=reference, so speed columns compare the same softmax. Recurrent arms run the lab's
+# pure-PyTorch reference kernels, so their speeds measure those, not production kernels.
+# Weight decay: projections only; the token embedding is not decayed (decay_token_embedding: false).
+# Per-arm micro-batch changes keep tokens per update fixed (halve batch_size, double grad_accum).
+# Only the proxy_m_arms of e1_arms.yaml run here, at each family's Proxy-S LR x 256/384.
+# Prepare the data first (scripts/prepare_fineweb_edu.py), then from the repository root, after
+# the Proxy-S LR phase:
+#   uv run python scripts/run_sweep.py --scale m --phase seeds
+experiment: e1_proxy_m
+run: mha_rope_seed0
+seed: 0
+
+model:
+  d_model: 384
+  n_layers: 6
+  n_heads: 6
+  head_dim: 64
+  ffn_hidden: 1344
+  max_seq_len: 1024
+  mixer: mha
+  positional: rope
+
+data:
+  data_dir: data/fineweb_edu_100M
+  seq_len: 1024
+  batch_size: 8  # micro-batch; with grad_accum 4 an update sees 32,768 tokens
+
+optim:
+  lr: 1e-3  # a placeholder: the sweep sets it (e1_arms.yaml: proxy_m_lr_rule)
+  weight_decay: 0.1
+  decay_token_embedding: false
+  warmup_steps: 150
+
+train:
+  max_steps: 1526  # 1526 x 32,768 = 50,003,968 tokens (about 50M)
+  grad_accum: 4
+  eval_every: 100
+  eval_batches: 20
+  checkpoint_every: 250
+  keep_last_checkpoints: 1
+  device: auto
+  precision: auto
