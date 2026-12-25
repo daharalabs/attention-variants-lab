@@ -17,6 +17,8 @@ knowledge_base/pdfs/
 knowledge_base/text/
 runs/
 checkpoints/
+# per-run stdout/stderr of scripts/run_sweep.py
+/logs/
 data/cache/
 /data/
 .tiktoken-cache/
