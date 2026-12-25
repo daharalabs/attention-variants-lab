@@ -30,17 +30,21 @@ _UNKNOWN_GIT = {"commit": "unknown", "dirty": False}
 # (results, checkpoints, coverage output, scratch notes) do not.
 _CODE_DIRS = ("src", "configs", "scripts")
 
+# Top-level directories that only hold what runs write. A changed file there (a tracked result
+# table rewritten by a later sweep, say) does not change what a run executes.
+_OUTPUT_DIRS = ("results", "logs")
+
 
 def git_info(repo: Path | None = None) -> dict[str, Any]:
     """``{"commit": <full hash>, "dirty": <bool>}`` for the repository containing ``repo``.
 
     ``repo`` defaults to the directory this package lives in. Outside a git repository, or
     without git installed, it returns ``{"commit": "unknown", "dirty": False}``. ``dirty``
-    is true when a tracked file differs from the commit, or when there is an untracked,
-    non-ignored file under ``src/``, ``configs/`` or ``scripts/``, i.e. when the commit does
-    not fully describe the code that ran. Untracked outputs such as earlier runs' result
-    files (which experiment branches commit) or checkpoints never count, so run 2 of a
-    sweep is not marked dirty by run 1.
+    is true when a tracked file outside ``results/`` and ``logs/`` differs from the commit, or
+    when there is an untracked, non-ignored file under ``src/``, ``configs/`` or ``scripts/``,
+    i.e. when the commit does not fully describe the code that ran. Outputs such as earlier
+    runs' result files (which experiment branches commit) or checkpoints never count, so run 2
+    of a sweep is not marked dirty by run 1.
 
     Call it once at the start of a run: edits made while the run is going do not describe
     the code it started with.
@@ -56,7 +60,8 @@ def git_info(repo: Path | None = None) -> dict[str, Any]:
     try:
         commit = run("rev-parse", "HEAD")
         top = Path(run("rev-parse", "--show-toplevel"))
-        tracked_changes = run("status", "--porcelain", "--untracked-files=no")
+        outputs = [f":(top,exclude){name}" for name in _OUTPUT_DIRS]
+        tracked_changes = run("status", "--porcelain", "--untracked-files=no", "--", ":/", *outputs)
         new_code = run(
             "-C", str(top), "ls-files", "--others", "--exclude-standard", "--", *_CODE_DIRS
         )

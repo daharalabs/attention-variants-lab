@@ -389,6 +389,26 @@ def test_modified_tracked_file_or_new_source_file_makes_the_run_dirty(tmp_path: 
     assert git_info(repo)["dirty"] is True
 
 
+def test_modified_tracked_outputs_do_not_make_the_run_dirty(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    for name in ("results", "logs", "src"):
+        (repo / name).mkdir()
+        (repo / name / "x.json").write_text("1", encoding="utf-8")
+    for args in (["add", "-A"], ["commit", "-q", "-m", "outputs"]):
+        subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+            cwd=repo,
+            check=True,
+            capture_output=True,
+        )
+    (repo / "results" / "x.json").write_text("2", encoding="utf-8")
+    (repo / "logs" / "x.json").write_text("2", encoding="utf-8")
+    assert git_info(repo)["dirty"] is False
+    assert git_info(repo / "src")["dirty"] is False  # the rule is the same from a subdirectory
+    (repo / "src" / "x.json").write_text("2", encoding="utf-8")
+    assert git_info(repo / "results")["dirty"] is True
+
+
 def test_write_uses_the_git_info_it_is_given(tmp_path: Path) -> None:
     path = write_run_result(
         _cfg(tmp_path),
