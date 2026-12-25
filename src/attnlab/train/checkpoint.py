@@ -8,7 +8,8 @@ tensors, numbers, strings, lists and dicts go in, so it loads with
 
 A run's checkpoints live in one directory, ``step_<n>.pt`` every so often and ``final.pt`` at
 the end. :func:`latest_checkpoint` finds the one to resume from and :func:`prune_checkpoints`
-keeps the directory from filling the disk.
+keeps the directory from filling the disk. :func:`slim_checkpoint` cuts the checkpoint of a
+finished run down to what evaluation reads.
 """
 
 from __future__ import annotations
@@ -25,6 +26,9 @@ from torch import nn
 from attnlab.train.config import RunConfig
 
 _STEP_FILE = re.compile(r"step_(\d+)\.pt")
+# What a slimmed checkpoint keeps: what `load_checkpoint` without an optimiser, `init_from` and
+# evaluation read. The optimiser state and the loop state are only needed to resume training.
+_EVAL_KEYS = ("model", "step", "config")
 
 
 def save_checkpoint(
@@ -68,6 +72,11 @@ def _load_blob(
     check_config: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     blob: dict[str, Any] = torch.load(Path(path), map_location="cpu", weights_only=True)
+    if optimizer is not None and "optimizer" not in blob:
+        raise ValueError(
+            f"{path} holds no optimiser state (slimmed after its run finished), so training "
+            "cannot resume from it; its weights still load. Delete it to train the run again"
+        )
     if check_config is not None:
         check_config(dict(blob["config"]))  # may raise: nothing has been loaded yet
     model.load_state_dict(blob["model"])
@@ -108,6 +117,28 @@ def restore_training(
     """
     blob = _load_blob(path, model=model, optimizer=optimizer, check_config=check_config)
     return int(blob["step"]), dict(blob["config"]), dict(blob.get("loop_state", {}))
+
+
+def slim_checkpoint(path: Path) -> bool:
+    """Rewrite the checkpoint at ``path`` without its optimiser and loop state.
+
+    The model weights, the run config and the step count stay, so :func:`load_checkpoint`
+    (without an optimiser), ``init_from`` and evaluation still read the file; training can no
+    longer resume from it. Returns ``False``, leaving the file untouched, if it is already
+    slim. The new file is written next to the old one and renamed over it, so an interrupted
+    rewrite leaves the full checkpoint in place.
+    """
+    path = Path(path)
+    blob = torch.load(path, map_location="cpu", weights_only=True, mmap=True)
+    if set(blob) <= set(_EVAL_KEYS):
+        return False
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        torch.save({key: blob[key] for key in _EVAL_KEYS}, tmp)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)  # nothing to remove after a successful rename
+    return True
 
 
 def _step_checkpoints(run_dir: Path) -> list[tuple[int, Path]]:
