@@ -26,6 +26,9 @@ skipped, an interrupted one continues from its last checkpoint. Files, under
     logs/<experiment>/<run>.log              the run's stdout and stderr (git-ignored)
     checkpoints/<experiment>/<run>/          checkpoints (git-ignored)
 
+When a run has written its result, the runner deletes its periodic ``step_<n>.pt`` files and
+keeps ``final.pt`` (what evaluation loads), which halves what a sweep leaves on disk.
+
 Phase ``seeds`` picks each family's LR with the lowest ``metrics.final_val_loss`` of its
 representative's LR runs. It never picks from an incomplete grid: a missing or failed run is
 an error that names it, and so is a diverged one unless ``--exclude-diverged`` is given, which
@@ -187,6 +190,9 @@ class Sweep:
 
     def log_file(self, run: Run) -> Path:
         return ROOT / self.root / "logs" / self.experiment / f"{run.name}.log"
+
+    def checkpoint_dir(self, run: Run) -> Path:
+        return ROOT / self.root / "checkpoints" / self.experiment / run.name
 
 
 @dataclass
@@ -540,6 +546,8 @@ def execute(
         code = launcher(sweep.command(run), log)
         if code == 0 and path.is_file():
             sweep.failure_file(run).unlink(missing_ok=True)
+            for periodic in sweep.checkpoint_dir(run).glob("step_*.pt"):
+                periodic.unlink()  # only there to resume from; the run is finished
             summary.done.append(run.name)
             continue
         output = ""
