@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- E1 proxy phase, the breadth benchmark run for free on a Mac (#11): `configs/e1_proxy_s.yaml`
+  (3.8M non-embedding parameters, 25M tokens) and `configs/e1_proxy_m.yaml` (12.8M, 50M);
+  `configs/e1_arms.yaml`, the 28 arms with their LR grid, family representatives and seeds; and
+  `scripts/run_sweep.py`, a resumable local sweep runner. It skips finished runs, picks each
+  family's LR from the sweep's result files, refuses a tree with uncommitted code, records
+  failed and diverged runs, and keeps smoke runs under a separate experiment name. The design
+  doc (§6.1) describes the phase. No results yet.
+- A modified tracked file under `results/` or `logs/` no longer marks a run `git_dirty`: run
+  outputs do not change what a run executes.
 - `scripts/modal_gpu_tests.py` runs the `gpu`-marked tests (the flash-linear-attention
   equivalence checks) on one Modal H100: one attempt, at most 15 minutes (#29).
 - README figures, generated from the repository's own mixers, caches and knowledge-base
