@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   failed and diverged runs, and keeps smoke runs under a separate experiment name. Proxy-S
   runs seeds 0 and 1 (KDA seed 0 only), Proxy-M seed 0 only, and the slow arms run last. The
   design doc (§6.1) describes the phase. No results yet.
+- Sweep restarts are guarded: a diverged run is not launched again until its record is deleted;
+  an interrupted run resumes only at the commit that started it; an existing result is rejected
+  if the data on disk differs; a fresh result is checked before its checkpoints are cut down;
+  and a per-run `flock` keeps two processes from working on one run.
 - Checkpoints: `slim_checkpoint` rewrites a finished run's checkpoint to its weights, config
   and step (about a third of the size), and the sweep runner applies it once a run has its
   result. Resuming from a slimmed checkpoint is refused with a clear error.

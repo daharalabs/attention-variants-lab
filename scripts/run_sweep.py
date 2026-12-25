@@ -26,7 +26,7 @@ seed before the next, with the slow ``run_last`` arms after everything else. Fil
     results/<experiment>/failed/<run>.json   why a run failed ("diverged" or "failed")
     results/<experiment>/lr_choice.json      the LR picked for each family
     logs/<experiment>/<run>.log              the run's stdout and stderr (git-ignored)
-    checkpoints/<experiment>/<run>/          checkpoints (git-ignored)
+    checkpoints/<experiment>/<run>/          checkpoints, launch.json, run.lock (git-ignored)
 
 Once a run has its result, the runner deletes its periodic ``step_<n>.pt`` files and rewrites
 ``final.pt`` to the weights, config and step only, which is what evaluation and ``init_from``
@@ -41,8 +41,18 @@ not swept: it takes the Proxy-S choice x (d_model of S / d_model of M).
 
 The runner refuses to start, or to launch the next run, when the git tree has uncommitted
 changes outside ``results/`` and ``logs/``, so each result's ``git_commit`` describes the code
-that made it. An existing result is only trusted if its config is the one planned now; a
-stale one is reported as failed and left in place.
+that made it. An interrupted run is only resumed at the commit that started it, which
+``launch.json`` records; after any new commit, a results commit included, delete the run's
+checkpoint directory to train it from scratch. ``run.lock`` is held (``flock``) while a run is
+trained or tidied, by the runner and by the training process it starts, so two sweeps, or a
+sweep and an orphaned training process, never work on one run at once.
+
+An existing result is only trusted if its config is the one planned now, its
+``data_meta_sha256`` is that of the data on disk and it was made from a clean tree; otherwise it
+is reported as failed and left in place (delete it and the run's checkpoint directory to train
+it again). One made at another commit is used, with a warning. A run recorded as diverged is
+not launched again until its record is deleted, and ``--exclude-diverged`` only honours a
+record made with the planned config at the current commit.
 
 Smoke tests only: ``--max-steps N`` shortens every run and ``--allow-dirty`` skips the
 clean-tree check. Either one adds ``_smoke`` to the experiment name, so a smoke result can
@@ -55,7 +65,9 @@ Exit status: 0 when every planned run has a result, 1 when a run failed or the s
 from __future__ import annotations
 
 import argparse
+import contextlib
 import dataclasses
+import fcntl
 import json
 import math
 import os
@@ -64,7 +76,7 @@ import re
 import shlex
 import subprocess
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -74,6 +86,7 @@ import torch
 import yaml
 
 import attnlab.attention  # noqa: F401  (imports every mixer module, which registers it)
+from attnlab.data.shards import meta_sha256
 from attnlab.models.config import ModelConfig
 from attnlab.models.decoder import DecoderLM
 from attnlab.train.checkpoint import slim_checkpoint
@@ -94,7 +107,12 @@ FFN_STEP = 64
 # Config keys that say where a run's files are or which machine ran it, not what was trained.
 _WHERE_KEYS = frozenset({"results_dir", "checkpoint_dir", "resume_from", "train.device"})
 
-Launcher = Callable[[list[str], Path], int]
+# (command, log file, descriptor of the run's held lock, which the child inherits) -> exit code
+Launcher = Callable[[list[str], Path, int], int]
+
+
+class RunLocked(RuntimeError):
+    """Another process holds a run's lock."""
 
 
 @dataclass(frozen=True)
@@ -395,8 +413,17 @@ def _first_mismatch(planned: Any, found: Any, key: str = "") -> str | None:
     return None if planned == found else key
 
 
+def data_sha256(planned: dict[str, Any]) -> str | None:
+    """The ``data_meta_sha256`` a run of the ``planned`` config would record if trained now."""
+    data_dir = planned["data"]["data_dir"]
+    return None if data_dir is None else meta_sha256(ROOT / data_dir)
+
+
 def result_problem(path: Path, planned: dict[str, Any], *, allow_dirty: bool) -> str | None:
-    """Why the result file at ``path`` cannot stand for the planned run; ``None`` if it can."""
+    """Why the result file at ``path`` cannot stand for the planned run; ``None`` if it can.
+
+    A usable result made at another commit than ``HEAD`` draws a warning, not a problem.
+    """
     try:
         result = json.loads(path.read_text(encoding="utf-8"))
         validate_run_result(result)
@@ -405,17 +432,50 @@ def result_problem(path: Path, planned: dict[str, Any], *, allow_dirty: bool) ->
     differs = _first_mismatch(json.loads(json.dumps(planned)), result["config"])
     if differs is not None:
         return f"stale result: config key {differs!r} differs from the planned run"
+    try:
+        current_data = data_sha256(planned)
+    except OSError as exc:
+        return f"cannot read the data to check the result against: {exc}"
+    if result["data_meta_sha256"] != current_data:
+        return "stale result: it was trained on other data (data_meta_sha256 differs)"
     if result["git_dirty"] and not allow_dirty:
         return "the result was made from a dirty tree (git_dirty is true)"
     if not math.isfinite(result["metrics"]["final_val_loss"]):
         return "metrics.final_val_loss is not finite"
+    head = git_info(ROOT)["commit"]
+    if result["git_commit"] != head:
+        print(
+            f"warning: {result['run']}: the result was made at commit {result['git_commit']}, "
+            f"HEAD is {head}",
+            file=sys.stderr,
+            flush=True,
+        )
     return None
 
 
-def _failure_status(path: Path) -> str | None:
+def _read_record(path: Path) -> dict[str, Any] | None:
+    """The failure record at ``path``, or ``None`` if there is none."""
     if not path.is_file():
         return None
-    return str(json.loads(path.read_text(encoding="utf-8"))["status"])
+    record: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    return record
+
+
+def record_problem(record: dict[str, Any], planned: dict[str, Any], commit: str) -> str | None:
+    """Why a failure record no longer applies to the planned run; ``None`` if it does."""
+    if "config" not in record:
+        return "the record holds no config"
+    differs = _first_mismatch(json.loads(json.dumps(planned)), record["config"])
+    if differs is not None:
+        return f"config key {differs!r} differs from the planned run"
+    if record.get("git_commit") != commit:
+        return f"it was made at commit {record.get('git_commit')}, HEAD is {commit}"
+    return None
+
+
+def _redo_hint(sweep: Sweep, run: Run) -> str:
+    """How to get a finished run trained again."""
+    return f"to train it again delete {sweep.result_file(run)} and {sweep.checkpoint_dir(run)}"
 
 
 def choose_lr(
@@ -436,6 +496,7 @@ def choose_lr(
     """
     choice: dict[str, Any] = {}
     problems: list[str] = []
+    head = git_info(ROOT)["commit"]
     for family in FAMILIES:
         if family not in plan.lr_representative:
             continue
@@ -452,17 +513,23 @@ def choose_lr(
                     result = json.loads(path.read_text(encoding="utf-8"))
                     losses[lr] = float(result["metrics"]["final_val_loss"])
                 else:
-                    bad.append(f"{run.name}: {why}")
+                    bad.append(f"{run.name}: {why}; {_redo_hint(sweep, run)}")
                 continue
-            status = _failure_status(sweep.failure_file(run))
-            if status == "diverged":
+            record = _read_record(sweep.failure_file(run))
+            if record is None:
+                bad.append(f"{run.name}: missing")
+            elif record["status"] != "diverged":
+                bad.append(f"{run.name}: failed, see {sweep.log_file(run)}")
+            elif outdated := record_problem(record, sweep.expected_config(run), head):
+                bad.append(
+                    f"{run.name}: its diverged record is outdated ({outdated}) and is not used; "
+                    f"delete {sweep.failure_file(run)} and {sweep.checkpoint_dir(run)}, then run "
+                    "--phase lr again"
+                )
+            else:
                 diverged.append(format_lr(lr))
                 if not exclude_diverged:
                     bad.append(f"{run.name}: diverged (--exclude-diverged chooses without it)")
-            elif status is None:
-                bad.append(f"{run.name}: missing")
-            else:
-                bad.append(f"{run.name}: failed, see {sweep.log_file(run)}")
         if not losses and not bad:
             bad.append(f"{rep.name}: every LR of the grid diverged")
         if bad:
@@ -502,8 +569,11 @@ def _write_json(path: Path, obj: dict[str, Any]) -> None:
 # --- running ----------------------------------------------------------------------------------
 
 
-def check_clean(allow_dirty: bool) -> None:
-    """Refuse a tree whose commit does not describe the code a run would execute."""
+def check_clean(allow_dirty: bool) -> str:
+    """Refuse a tree whose commit does not describe the code a run would execute.
+
+    Returns the commit.
+    """
     git = git_info(ROOT)
     if git["commit"] == "unknown":
         raise ValueError("cannot pin a commit: this is not a git checkout (git rev-parse failed)")
@@ -513,10 +583,42 @@ def check_clean(allow_dirty: bool) -> None:
             "git_commit would not describe the code that made it. Commit them, or pass "
             "--allow-dirty for a smoke test"
         )
+    return str(git["commit"])
 
 
-def launch(command: list[str], log: Path) -> int:
-    """Run one training subprocess from the repository root, appending its output to ``log``."""
+@contextlib.contextmanager
+def run_lock(directory: Path) -> Iterator[int]:
+    """Hold ``<directory>/run.lock`` with ``flock``; yield its file descriptor.
+
+    The kernel drops the lock once every process holding the descriptor is gone, so there is
+    no stale lock to clean up, and a training subprocess that inherited the descriptor keeps
+    the run locked even if the runner dies. The file itself is left in place. Raises
+    :class:`RunLocked` if another process holds it.
+    """
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / "run.lock"
+    handle = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            holder = path.read_text(encoding="utf-8").strip() or "unknown"
+            raise RunLocked(
+                f"another process is working on this run (it holds {path}; started by runner "
+                f"PID {holder}). It may be a training process that outlived its sweep"
+            ) from None
+        os.ftruncate(handle, 0)
+        os.write(handle, f"{os.getpid()}\n".encode())
+        yield handle
+    finally:
+        os.close(handle)
+
+
+def launch(command: list[str], log: Path, lock: int) -> int:
+    """Run one training subprocess from the repository root, appending its output to ``log``.
+
+    The child inherits ``lock``, the descriptor of the run's held lock.
+    """
     log.parent.mkdir(parents=True, exist_ok=True)
     with log.open("a", encoding="utf-8") as handle:
         handle.write(f"=== {datetime.now(UTC).isoformat(timespec='seconds')} ===\n")
@@ -527,16 +629,27 @@ def launch(command: list[str], log: Path) -> int:
             stdout=handle,
             stderr=subprocess.STDOUT,
             env={**os.environ, "PYTHONUNBUFFERED": "1"},
+            pass_fds=(lock,),
             check=False,
         )
     return done.returncode
 
 
-def _record_failure(sweep: Sweep, run: Run, code: int, output: str) -> str:
+def _record_failure(
+    sweep: Sweep,
+    run: Run,
+    code: int,
+    output: str,
+    *,
+    commit: str,
+    planned: dict[str, Any],
+) -> str:
     """Write the failure record of an attempt that left no result; return its status.
 
     ``output`` is what this attempt printed. The reason is the ``DivergedError`` line of the
-    traceback if there is one (whatever was printed after it), else the last line.
+    traceback if there is one (whatever was printed after it), else the last line. ``commit``
+    and ``planned`` (the launch commit and config) let a later sweep tell whether the record
+    still applies.
     """
     lines = [line.strip() for line in output.splitlines() if line.strip()]
     diverged = [line for line in lines if re.match(r"([\w.]+\.)?DivergedError: ", line)]
@@ -549,8 +662,9 @@ def _record_failure(sweep: Sweep, run: Run, code: int, output: str) -> str:
             "status": status,
             "exit_code": code,
             "reason": reason[:500],
-            "git_commit": git_info(ROOT)["commit"],
+            "git_commit": commit,
             "log": str(sweep.root / "logs" / sweep.experiment / f"{run.name}.log"),
+            "config": planned,
         },
     )
     return status
@@ -572,6 +686,97 @@ def _tidy_checkpoints(sweep: Sweep, run: Run) -> None:
             print(f"warning: could not slim {final}: {exc}", file=sys.stderr, flush=True)
 
 
+def _launch_refusal(directory: Path, commit: str) -> str | None:
+    """Why the run in ``directory`` must not be launched at ``commit``; ``None`` if it may.
+
+    A run with no checkpoint starts from step 0, and ``launch.json`` is (re)written with the
+    commit. A run with checkpoints is resumed only at the commit ``launch.json`` names, so one
+    result never mixes the steps of two versions of the code.
+    """
+    record = directory / "launch.json"
+    if not any(directory.glob("*.pt")):
+        _write_json(record, {"git_commit": commit})
+        return None
+    try:
+        started = json.loads(record.read_text(encoding="utf-8"))["git_commit"]
+    except (OSError, ValueError, KeyError, TypeError):
+        started = None
+    if started == commit:
+        return None
+    was = "an unknown commit (no readable launch.json)" if started is None else f"commit {started}"
+    return (
+        f"not resumed: its checkpoints were started at {was} and HEAD is {commit}; "
+        f"delete {directory} to restart from scratch"
+    )
+
+
+def _run_one(
+    sweep: Sweep,
+    run: Run,
+    summary: Summary,
+    lock: int,
+    position: str,
+    *,
+    allow_dirty: bool,
+    launcher: Launcher,
+) -> str | None:
+    """Deal with one run while holding its lock; return why the sweep must stop, or ``None``."""
+    path, log = sweep.result_file(run), sweep.log_file(run)
+    record = sweep.failure_file(run)
+    planned = sweep.expected_config(run)
+    if path.exists():
+        why = result_problem(path, planned, allow_dirty=allow_dirty)
+        if why is None:
+            record.unlink(missing_ok=True)
+            _tidy_checkpoints(sweep, run)  # in case the sweep stopped before doing it
+            summary.skipped.append(run.name)
+        else:
+            summary.failed.append((run.name, f"{why} ({path}); {_redo_hint(sweep, run)}"))
+        return None
+    earlier = _read_record(record)
+    if earlier is not None and earlier["status"] == "diverged":
+        outdated = record_problem(earlier, planned, git_info(ROOT)["commit"])
+        note = "" if outdated is None else f". The record is outdated: {outdated}"
+        summary.failed.append(
+            (
+                run.name,
+                f"diverged on an earlier launch, not launched again; delete {record} to retry "
+                f"(and {sweep.checkpoint_dir(run)} to start from step 0){note}",
+            )
+        )
+        return None
+    try:
+        commit = check_clean(allow_dirty)
+    except ValueError as exc:
+        return str(exc)
+    refusal = _launch_refusal(sweep.checkpoint_dir(run), commit)
+    if refusal is not None:
+        summary.failed.append((run.name, refusal))
+        return None
+    print(f"[{position}] {run.name} (log: {log})", flush=True)
+    offset = log.stat().st_size if log.is_file() else 0
+    code = launcher(sweep.command(run), log, lock)
+    if code == 0 and path.is_file():
+        record.unlink(missing_ok=True)
+        why = result_problem(path, planned, allow_dirty=allow_dirty)
+        if why is None:
+            _tidy_checkpoints(sweep, run)
+            summary.done.append(run.name)
+        else:  # keep every checkpoint: the run may have to be looked at or resumed
+            summary.failed.append(
+                (run.name, f"{why} ({path}); checkpoints kept. {_redo_hint(sweep, run)}")
+            )
+        return None
+    output = ""
+    if log.is_file():
+        with log.open("rb") as handle:
+            handle.seek(offset)
+            output = handle.read().decode("utf-8", errors="replace")
+    status = _record_failure(sweep, run, code, output, commit=commit, planned=planned)
+    summary.failed.append((run.name, f"{status}, exit code {code} (log: {log})"))
+    return None
+
+
 def execute(
     sweep: Sweep,
     runs: Sequence[Run],
@@ -581,43 +786,28 @@ def execute(
 ) -> Summary:
     """Run every run that has no result yet, one after another; a failure does not stop it.
 
-    The clean-tree check is repeated before each launch, because a sweep lasts for hours and
-    each subprocess imports the code as it is then; a tree that turned dirty stops the sweep.
+    Each run is handled under its lock. The clean-tree check is repeated before each launch,
+    because a sweep lasts for hours and each subprocess imports the code as it is then; a tree
+    that turned dirty stops the sweep.
     """
     summary = Summary()
     for index, run in enumerate(runs):
-        path, log = sweep.result_file(run), sweep.log_file(run)
-        planned = sweep.expected_config(run)
-        if path.exists():
-            why = result_problem(path, planned, allow_dirty=allow_dirty)
-            if why is None:
-                sweep.failure_file(run).unlink(missing_ok=True)
-                _tidy_checkpoints(sweep, run)  # in case the sweep stopped before doing it
-                summary.skipped.append(run.name)
-            else:
-                summary.failed.append((run.name, f"{why} ({path})"))
-            continue
         try:
-            check_clean(allow_dirty)
-        except ValueError as exc:
-            summary.stopped = str(exc)
+            with run_lock(sweep.checkpoint_dir(run)) as lock:
+                summary.stopped = _run_one(
+                    sweep,
+                    run,
+                    summary,
+                    lock,
+                    f"{index + 1}/{len(runs)}",
+                    allow_dirty=allow_dirty,
+                    launcher=launcher,
+                )
+        except RunLocked as exc:
+            summary.failed.append((run.name, str(exc)))
+        if summary.stopped is not None:
             summary.not_run = [r.name for r in runs[index:]]
             break
-        print(f"[{index + 1}/{len(runs)}] {run.name} (log: {log})", flush=True)
-        offset = log.stat().st_size if log.is_file() else 0
-        code = launcher(sweep.command(run), log)
-        if code == 0 and path.is_file():
-            sweep.failure_file(run).unlink(missing_ok=True)
-            _tidy_checkpoints(sweep, run)
-            summary.done.append(run.name)
-            continue
-        output = ""
-        if log.is_file():
-            with log.open("rb") as handle:
-                handle.seek(offset)
-                output = handle.read().decode("utf-8", errors="replace")
-        status = _record_failure(sweep, run, code, output)
-        summary.failed.append((run.name, f"{status}, exit code {code} (log: {log})"))
     return summary
 
 
