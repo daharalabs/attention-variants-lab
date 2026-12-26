@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- E1 proxy LR grid: 8e-3 added (`configs/e1_arms.yaml`). With 1e-3, 2e-3 and 4e-3, the softmax,
+  window and recurrent families chose 4e-3 at the grid's top edge (#11).
+
 ### Fixed
 
 - The GPU equivalence tests against flash-linear-attention now compile Triton's float32 dot

@@ -6,6 +6,7 @@ a fake launcher.
 
 from __future__ import annotations
 
+import dataclasses
 import fcntl
 import hashlib
 import importlib.util
@@ -29,6 +30,7 @@ pytestmark = pytest.mark.unit
 ROOT = Path(__file__).resolve().parents[3]
 CLEAN = {"commit": "c0ffee", "dirty": False}
 DATA_SHA = "d" * 64  # what the data on disk hashes to; CI has no data/ directory
+TEST_GRID = (1e-3, 2e-3, 4e-3)
 
 
 @pytest.fixture
@@ -43,6 +45,14 @@ def run_sweep(monkeypatch: pytest.MonkeyPatch) -> Iterator[ModuleType]:
     # kept under another name for the test of the function itself
     monkeypatch.setattr(module, "real_data_sha256", module.data_sha256, raising=False)
     monkeypatch.setattr(module, "data_sha256", lambda planned: DATA_SHA)
+    # A fixed 3-point grid, so these tests check the runner's logic rather than whatever grid
+    # configs/e1_arms.yaml holds today (test_e1_proxy_configs.py pins the real one).
+    real_load_plan = module.load_plan
+    monkeypatch.setattr(
+        module,
+        "load_plan",
+        lambda *a, **k: dataclasses.replace(real_load_plan(*a, **k), lr_grid=TEST_GRID),
+    )
     yield module
 
 
