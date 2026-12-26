@@ -9,8 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- E1 proxy LR grid: 8e-3 added (`configs/e1_arms.yaml`). With 1e-3, 2e-3 and 4e-3, the softmax,
-  window and recurrent families chose 4e-3 at the grid's top edge (#11).
+- E1 proxy LR grid: 8e-3 and then 1.6e-2 added (`configs/e1_arms.yaml`). With 1e-3, 2e-3 and
+  4e-3, the softmax, window and recurrent families chose 4e-3 at the grid's top edge; with 8e-3,
+  recurrent improved again (4.800 to 4.730) and sat at the new edge (#11).
 
 ### Fixed
 

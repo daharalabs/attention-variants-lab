@@ -55,9 +55,11 @@ arms:
 
 # Learning rates tried for each family's representative (seed 0), per scale. Only Proxy-S is swept.
 # 8e-3 was added on 2026-12-26: with 1e-3, 2e-3 and 4e-3, three families (softmax, window,
-# recurrent) chose 4e-3 at the top edge of the grid, their loss still falling.
+# recurrent) chose 4e-3 at the top edge of the grid, their loss still falling. 1.6e-2 was added
+# the same day: with 8e-3, softmax and window peaked at 4e-3, but recurrent (gated_deltanet)
+# improved again, from 4.800 to 4.730, and sat at the new top edge.
 lr_grid:
-  s: [1.0e-3, 2.0e-3, 4.0e-3, 8.0e-3]
+  s: [1.0e-3, 2.0e-3, 4.0e-3, 8.0e-3, 1.6e-2]
 
 # The arm whose LR sweep picks the LR of its whole family.
 lr_representative:
