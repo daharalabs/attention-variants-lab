@@ -54,8 +54,10 @@ arms:
   - {name: mha_shaw, family: softmax, overrides: [model.positional=shaw]}
 
 # Learning rates tried for each family's representative (seed 0), per scale. Only Proxy-S is swept.
+# 8e-3 was added on 2026-12-26: with 1e-3, 2e-3 and 4e-3, three families (softmax, window,
+# recurrent) chose 4e-3 at the top edge of the grid, their loss still falling.
 lr_grid:
-  s: [1.0e-3, 2.0e-3, 4.0e-3]
+  s: [1.0e-3, 2.0e-3, 4.0e-3, 8.0e-3]
 
 # The arm whose LR sweep picks the LR of its whole family.
 lr_representative:
