@@ -257,6 +257,11 @@ def test_pooled_std_and_tie_threshold(fake: tuple[Path, Path]) -> None:
     # variances 0.2^2/2 = 0.02 and 0; the one-seed arm has no part in the pool
     scores = [score("a", 1.0, 1.2), score("b", 2.0, 2.0), score("c", 9.0)]
     assert tables.pooled_std(scores) == pytest.approx(0.1)
+    # three seeds weigh by their two degrees of freedom: (2 + 0.02) / (2 + 1)
+    scores = [score("a", 1.0, 2.0, 3.0), score("b", 1.0, 1.2), score("c", 9.0)]
+    assert tables.pooled_std(scores) == pytest.approx(math.sqrt(2.02 / 3))
+    with pytest.raises(ValueError, match="no arm has two seeds"):
+        tables.pooled_std([score("c", 9.0)])
 
     # the fake arms: seed differences 0.2, 0, 0, so sqrt(0.02 / 3)
     text = _render(fake)
@@ -273,6 +278,60 @@ def test_tie_groups_hold_only_tied_pairs_and_count_the_rest() -> None:
     groups = tables.tie_groups(ranked, 0.1)
     assert [[s.name for s in g] for g in groups] == [["a", "b"], ["c"], ["d"]]
     assert tables.cross_group_ties(groups, 0.1) == 1  # b and c
+
+
+def _add_third_seed(arms_file: Path, *names: str) -> None:
+    raw = yaml.safe_load(arms_file.read_text(encoding="utf-8"))
+    for arm in raw["arms"]:
+        if arm["name"] in names:
+            arm["seeds"] = {"s": [0, 1, 2]}
+    arms_file.write_text(yaml.safe_dump(raw), encoding="utf-8")
+
+
+def test_a_planned_third_seed_without_a_result_changes_nothing(
+    fake: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    before = _render(fake)
+    assert capsys.readouterr().err == ""
+    _add_third_seed(fake[1], "mha", "gqa")
+    assert _render(fake) == before
+    err = capsys.readouterr().err
+    assert "left out: mha_lr2e-3_seed2, gqa_lr2e-3_seed2" in err
+
+
+def test_the_scales_own_seeds_stay_required_beside_a_third(fake: tuple[Path, Path]) -> None:
+    results, arms_file = fake
+    _add_third_seed(arms_file, "gqa")
+    (results / "e1_proxy_s" / "gqa_lr2e-3_seed1.json").unlink()
+    with pytest.raises(ValueError, match="gqa_lr2e-3_seed1"):
+        _render(fake)
+
+
+def test_three_seeds_are_all_used(fake: tuple[Path, Path]) -> None:
+    results, arms_file = fake
+    _add_third_seed(arms_file, "mha", "gqa")
+    for name, loss in (("mha", 2.4), ("gqa", 2.3)):
+        third = _result("e1_proxy_s", name, CHOSEN["softmax"], 2, loss)
+        third["git_commit"] = "fedcba9876543210"
+        _save(results, third)
+    text = _render(fake)
+    rows = _section(text, "4M leaderboard")
+    # mha: losses 2.0, 2.2, 2.4 and speeds 1000, 2000, 3000
+    assert rows[1][1:6] == ["`mha`", "softmax", "2.2000", "0.2000", "3"]
+    assert rows[1][7] == "2,000"
+    assert rows[2][1:6] == ["`gqa`", "softmax", "2.3000", "0.0000", "3"]
+    # squared deviations 0.08 (mha), 0 (gqa), 0 (linear) over 2 + 2 + 1 degrees of freedom
+    std = math.sqrt(0.08 / 5)
+    assert f"Pooled seed standard deviation: **{std:.4f}**" in text
+    assert f"Tie threshold: **{2 * std:.4f}**" in text
+    assert "over the 3 arms with two or more seeds (1 with two, 2 with three)" in text
+    assert "Median half-range of the arms with two or more seeds: ±0.0000" in text
+    assert "the widest is `mha` at ±0.2000" in text
+    assert "Seeds at 4M: three for `mha`, `gqa`; two for `linear`; one for `kda`." in text
+    assert "Two seeds per arm" not in text
+    assert "(the result files record `0123456`)" in text
+    assert "The runs of the seeds added afterwards record `fedcba9`." in text
+    assert "13M has one seed" in text
 
 
 def test_check_writes_nothing_and_fails_until_the_file_is_current(
