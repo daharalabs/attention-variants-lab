@@ -92,10 +92,14 @@ Validation loss of each family's representative at each grid LR. The whole famil
 
 Spearman rho between the 4M and 13M ranks: **0.905**.
 
+13M has one seed, so it has no seed spread of its own; ties here use the 4M threshold (0.0781). The top 4 arms (4.3063 to 4.3821) lie within it, so their order is unresolved.
+
+Tie groups at 13M, built as at 4M: `gated_deltanet`, `mha`, `gqa`, `sliding_window`; `nsa`, `mla`; `dsa`; `linear`. Further tied pairs across these groups: 6.
+
 ## Caveats
 
 - Proxy scale. Nothing here is confirmed at 30M.
-- Arms are not matched for size: at 4M, `mla` 5.81M, `nsa` 5.40M against 3.80M for `mha`; at 13M, `mla` 16.45M, `nsa` 17.21M against 12.83M for `mha`.
+- Arms are not matched for size. Non-embedding parameters more than 10% from those of `mha`: at 4M (`mha` 3.80M), larger `mla` 5.81M, `nsa` 5.40M and smaller `mha_param_matched` 3.41M, `mqa` 3.41M; at 13M (`mha` 12.83M), larger `mla` 16.45M, `nsa` 17.21M.
 - LRs were tuned per family on one representative (`mha`, `sliding_window`, `mla`, `dsa`, `gated_deltanet`), at 4M and on one seed, so other arms may be off their optimum. The representatives' LRs were picked on the same validation loss that is reported here, which can favour them.
 - Two seeds per arm at 4M (one for `kda`) and one at 13M. This repository asks for at least three seeds before a difference is claimed, so read the order as provisional.
 - The recurrent family runs with no positional signal (`nope`); its mixers accept no other.
