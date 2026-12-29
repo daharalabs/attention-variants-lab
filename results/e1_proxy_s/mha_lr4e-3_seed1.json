@@ -1,0 +1,230 @@
+{
+  "schema_version": 2,
+  "experiment": "e1_proxy_s",
+  "run": "mha_lr4e-3_seed1",
+  "seed": 1,
+  "git_commit": "ec03722941fd7da7ffeda3f6b15b794527febbec",
+  "git_dirty": false,
+  "config": {
+    "experiment": "e1_proxy_s",
+    "run": "mha_lr4e-3_seed1",
+    "seed": 1,
+    "model": {
+      "vocab_size": 50257,
+      "d_model": 256,
+      "n_layers": 4,
+      "n_heads": 4,
+      "n_kv_heads": null,
+      "head_dim": 64,
+      "ffn_hidden": 896,
+      "max_seq_len": 1024,
+      "mixer": "mha",
+      "mixer_kwargs": {},
+      "layers": null,
+      "pattern": null,
+      "pattern_map": {},
+      "pattern_kwargs": {},
+      "pattern_positional": {},
+      "positional": "rope",
+      "positional_kwargs": {},
+      "norm_eps": 1e-06,
+      "init_std": 0.02
+    },
+    "data": {
+      "seq_len": 1024,
+      "batch_size": 8,
+      "data_dir": "data/fineweb_edu_100M",
+      "source": "shards",
+      "mqar_kv_pairs": null
+    },
+    "optim": {
+      "lr": 0.004,
+      "betas": [
+        0.9,
+        0.95
+      ],
+      "weight_decay": 0.1,
+      "decay_token_embedding": false,
+      "warmup_steps": 150,
+      "min_lr_ratio": 0.1,
+      "grad_clip": 1.0
+    },
+    "train": {
+      "max_steps": 1526,
+      "eval_every": 100,
+      "eval_batches": 20,
+      "checkpoint_every": 250,
+      "device": "auto",
+      "precision": "auto",
+      "grad_accum": 2,
+      "indexer_warmup_steps": 0,
+      "keep_last_checkpoints": 1
+    },
+    "results_dir": "results",
+    "checkpoint_dir": "checkpoints",
+    "init_from": null,
+    "resume_from": "latest",
+    "transforms": []
+  },
+  "started_at": "2026-12-26T16:24:41+00:00",
+  "finished_at": "2026-12-26T16:43:10+00:00",
+  "device": "mps",
+  "torch_version": "2.16.0",
+  "numpy_version": "2.5.5",
+  "data_meta_sha256": "1d855ddff47e422cafcf710b8a4caf87f67c327884c8dd6b8a7e44a591f62a5b",
+  "resumes": [],
+  "metrics": {
+    "final_train_loss": 4.968426704406738,
+    "final_val_loss": 4.910940551757813,
+    "final_train_loss_avg": 4.8790079813737135,
+    "tokens_seen": 25001984,
+    "train_tokens_per_s": 23546.923523027956,
+    "num_params": 16669184,
+    "num_embedding_params": 12865792,
+    "num_non_embedding_params": 3803392,
+    "softmax_impls": [
+      "reference"
+    ],
+    "device_name": null,
+    "peak_memory_bytes": null,
+    "history": [
+      {
+        "step": 0,
+        "train_loss": 10.878286361694336,
+        "train_loss_avg": 10.878286361694336,
+        "val_loss": null,
+        "lr": 2.6666666666666667e-05,
+        "train_seconds": null
+      },
+      {
+        "step": 100,
+        "train_loss": 6.6523003578186035,
+        "train_loss_avg": 7.906738710403443,
+        "val_loss": 6.7683967590332035,
+        "lr": 0.002666666666666667,
+        "train_seconds": 69.90001329200095
+      },
+      {
+        "step": 200,
+        "train_loss": 6.343142509460449,
+        "train_loss_avg": 6.458940215110779,
+        "val_loss": 6.281098556518555,
+        "lr": 0.0039887476160742445,
+        "train_seconds": 139.45721345900165
+      },
+      {
+        "step": 300,
+        "train_loss": 5.945112228393555,
+        "train_loss_avg": 6.090763311386109,
+        "val_loss": 5.960853195190429,
+        "lr": 0.00389684611941335,
+        "train_seconds": 209.0447044169996
+      },
+      {
+        "step": 400,
+        "train_loss": 5.955162048339844,
+        "train_loss_avg": 5.816839151382446,
+        "val_loss": 5.7549701690673825,
+        "lr": 0.0037168766544752267,
+        "train_seconds": 278.5944183749998
+      },
+      {
+        "step": 500,
+        "train_loss": 5.455761432647705,
+        "train_loss_avg": 5.641875104904175,
+        "val_loss": 5.5963481903076175,
+        "lr": 0.003458179811987405,
+        "train_seconds": 348.16956533399934
+      },
+      {
+        "step": 600,
+        "train_loss": 5.662990570068359,
+        "train_loss_avg": 5.522777881622314,
+        "val_loss": 5.486437225341797,
+        "lr": 0.0031341822103432572,
+        "train_seconds": 417.7075569599983
+      },
+      {
+        "step": 700,
+        "train_loss": 5.344332695007324,
+        "train_loss_avg": 5.398866329193115,
+        "val_loss": 5.396633911132812,
+        "lr": 0.0027616996410144124,
+        "train_seconds": 487.3091550850004
+      },
+      {
+        "step": 800,
+        "train_loss": 5.280185699462891,
+        "train_loss_avg": 5.322728986740112,
+        "val_loss": 5.302405929565429,
+        "lr": 0.0023600643125754536,
+        "train_seconds": 556.8983204600008
+      },
+      {
+        "step": 900,
+        "train_loss": 5.0889434814453125,
+        "train_loss_avg": 5.204840002059936,
+        "val_loss": 5.23466682434082,
+        "lr": 0.0019501214902270963,
+        "train_seconds": 626.4488350440006
+      },
+      {
+        "step": 1000,
+        "train_loss": 5.1100382804870605,
+        "train_loss_avg": 5.142119059562683,
+        "val_loss": 5.157280349731446,
+        "lr": 0.0015531476062050089,
+        "train_seconds": 695.980691128003
+      },
+      {
+        "step": 1100,
+        "train_loss": 5.120259761810303,
+        "train_loss_avg": 5.0912121438980105,
+        "val_loss": 5.0913654327392575,
+        "lr": 0.0011897459921990643,
+        "train_seconds": 765.5284815440027
+      },
+      {
+        "step": 1200,
+        "train_loss": 4.903125762939453,
+        "train_loss_avg": 5.007931189537048,
+        "val_loss": 5.029641342163086,
+        "lr": 0.0008787775463472915,
+        "train_seconds": 835.1028022940009
+      },
+      {
+        "step": 1300,
+        "train_loss": 4.798194885253906,
+        "train_loss_avg": 4.958463101387024,
+        "val_loss": 4.985630798339844,
+        "lr": 0.0006363818342303131,
+        "train_seconds": 904.6404971680022
+      },
+      {
+        "step": 1400,
+        "train_loss": 4.860328674316406,
+        "train_loss_avg": 4.925697922706604,
+        "val_loss": 4.944519424438477,
+        "lr": 0.0004751394296792041,
+        "train_seconds": 974.1791745010014
+      },
+      {
+        "step": 1500,
+        "train_loss": 4.81247615814209,
+        "train_loss_avg": 4.874450707435608,
+        "val_loss": 4.916414260864258,
+        "lr": 0.000403418970725716,
+        "train_seconds": 1043.7234275010014
+      },
+      {
+        "step": 1526,
+        "train_loss": 4.968426704406738,
+        "train_loss_avg": 4.8790079813737135,
+        "val_loss": 4.910940551757813,
+        "lr": 0.00040000469142954304,
+        "train_seconds": 1061.7940752520044
+      }
+    ]
+  },
+  "checkpoint": "checkpoints/e1_proxy_s/mha_lr4e-3_seed1/final.pt"
+}
