@@ -1,8 +1,9 @@
 """Write ``results/e1_proxy/SUMMARY.md``: the tables of the E1 proxy sweep.
 
 Reads the result files under ``results/e1_proxy_s/`` and ``results/e1_proxy_m/`` (with their
-``lr_choice.json``) and ``configs/e1_arms.yaml``, and nothing else, so the same files always
-give the same text. From the repository root::
+``lr_choice.json`` and any failure records under ``failed/``) and ``configs/e1_arms.yaml``. It
+also asks git whether ``src/`` differs between the commits the results record. From the
+repository root::
 
     uv run python scripts/e1_proxy_tables.py          # write the summary
     uv run python scripts/e1_proxy_tables.py --check  # print it; exit 1 if the file is stale
@@ -14,7 +15,11 @@ of the summed squared deviations from each arm's mean divided by the summed ``se
 two seeds everywhere, the root-mean-square of ``|a - b| / sqrt(2)``).
 
 The scale's own seeds are required. A seed an arm adds to them (``seeds`` in the arms file) is
-used once its result file exists; until then it is left out, with a warning on stderr.
+used once its result file exists; until then it is left out of the numbers, named in the
+caveats (with its failure record's reason, if there is one) and warned about on stderr.
+
+The sentence about ``src/`` is left out where git cannot resolve the result commits (a shallow
+clone, say), and ``--check`` then accepts a file that has it.
 """
 
 from __future__ import annotations
@@ -22,7 +27,9 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 import statistics
+import subprocess
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -35,15 +42,17 @@ from run_sweep import ARMS_FILE, FAMILIES, Arm, SweepPlan, format_lr, load_plan
 ROOT = Path(__file__).resolve().parents[1]
 SUMMARY = Path("e1_proxy/SUMMARY.md")  # under the results directory
 EXPERIMENTS = {"s": "e1_proxy_s", "m": "e1_proxy_m"}
-SWEEP_COMMIT = "ec03722"  # where the sweep finished
 # The commits this sweep's runs record, and what the result files themselves cannot say about it.
 KNOWN_COMMITS = {"a758b1f", "c620333", "ec03722"}
-SWEEP_NOTE = (
-    " Between these commits only the LR grid, tests and docs changed. No failure record is "
-    "committed: the two 13M runs that failed once (`gated_deltanet` and `linear`, a macOS Metal "
-    "compiler outage) were run again and finished."
+SWEEP_NOTE = " Between these commits only the LR grid, tests and docs changed."
+RETRIED = (
+    "two 13M runs that failed once (`gated_deltanet` and `linear`, a macOS Metal compiler "
+    "outage) were run again and finished."
 )
+SRC_SAME = " Training code under `src/` is unchanged across the result commits."
+SRC_DIFFERS = " Training code under `src/` differs between the result commits."
 SIZE_MARGIN = 0.10  # an arm this much larger or smaller than mha is named in the caveats
+REASON_CHARS = 160  # of a failure record's reason, in the summary
 M_LR_FACTOR = 256 / 384  # a Proxy-M LR is the Proxy-S choice times d_model S / d_model M
 
 
@@ -77,7 +86,7 @@ class Results:
         self.directory = directory
         self.commits: set[str] = set()  # of the runs of the scales' own seeds
         self.added_commits: set[str] = set()  # of the runs of the seeds arms add to them
-        self.absent: list[str] = []  # added seeds' runs that have no result file yet
+        self.absent: list[tuple[str, str]] = []  # (scale, run) of added seeds with no result
         self.started: list[str] = []
         self.finished: list[str] = []
 
@@ -85,6 +94,27 @@ class Results:
         path = self.directory / EXPERIMENTS[scale] / "lr_choice.json"
         choice: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
         return choice
+
+    def failure_records(self) -> list[str]:
+        """The runs that have a failure record, at either scale."""
+        return sorted(
+            path.stem
+            for experiment in EXPERIMENTS.values()
+            for path in (self.directory / experiment / "failed").glob("*.json")
+        )
+
+    def why_absent(self, scale: str, run: str) -> str | None:
+        """What the failure record of a run says, without local user paths; ``None`` if none."""
+        path = self.directory / EXPERIMENTS[scale] / "failed" / f"{run}.json"
+        if not path.is_file():
+            return None
+        record = json.loads(path.read_text(encoding="utf-8"))
+        reason = " ".join(str(record.get("reason", "")).split()).replace("`", "'")
+        reason = re.sub(r"/(?:Users|home)/[^/\s'\"]+", "~", reason)
+        if len(reason) > REASON_CHARS:
+            reason = reason[:REASON_CHARS] + "..."
+        status = str(record.get("status", "failed"))
+        return f"{status}: {reason}" if reason else status
 
     def path(self, scale: str, arm: str, lr: float, seed: int) -> Path:
         """Where the result of one run is, named as the sweep runner names it."""
@@ -120,7 +150,7 @@ class Results:
             if path.is_file():
                 runs.append(self.run(scale, arm.name, lr, seed, added=True))
             else:
-                self.absent.append(path.stem)
+                self.absent.append((scale, path.stem))
         metrics = [r["metrics"] for r in runs]
         sizes = {(m["num_non_embedding_params"], m["tokens_seen"]) for m in metrics}
         if len(sizes) != 1:
@@ -311,6 +341,63 @@ def _seed_caveat(ranked: Sequence[ArmScore]) -> str:
     )
 
 
+def _selection_caveat(
+    base_means: dict[str, float], chosen: set[str], base_seeds: Sequence[int]
+) -> str:
+    """What choosing the third-seed arms by their first results does to the comparison.
+
+    ``base_means`` holds the mean over the scale's own seeds of each arm that has two or more.
+    """
+    order = sorted(base_means, key=lambda name: (base_means[name], name))
+    n = len(chosen)
+    if n >= len(order) or set(order[:n]) != chosen:
+        return (
+            f" A third seed was planned for {n} chosen arms only, which can favour or penalise "
+            "them against the others."
+        )
+    seeds = " and ".join(str(seed) for seed in base_seeds)
+    last, first = order[n - 1], order[n]
+    return (
+        f" A third seed was planned for the {n} arms with the best means over seeds {seeds}. "
+        f"That selection can favour or penalise them against the arms ranked {n + 1} and below "
+        "(regression to the mean: a mean low enough to be picked tends to rise on a new seed, "
+        f"and the others got no new draw). On seeds {seeds}, rank {n + 1} (`{first}`) was "
+        f"{base_means[first] - base_means[last]:.4f} behind rank {n} (`{last}`)."
+    )
+
+
+def _half_range_note(scores: Sequence[ArmScore]) -> str:
+    """What to know about the ± column once some arms have three seeds."""
+    counts = {len(s.losses) for s in scores}
+    if max(counts) < 3:
+        return ""
+    note = ""
+    if 2 in counts:
+        note = (
+            " The half-range grows with the number of seeds (under the same noise, about 1.5 "
+            "times as large for three seeds as for two)."
+        )
+    return note + " A mean ± half-range need not contain every seed."
+
+
+def src_changed(commits: Sequence[str]) -> bool | None:
+    """Whether ``src/`` differs between any of ``commits``; ``None`` if git cannot say."""
+    if len(commits) < 2:
+        return None
+    first, *others = sorted(commits)
+    codes = set()
+    for other in others:
+        command = ["git", "diff", "--quiet", first, other, "--", "src"]
+        try:
+            done = subprocess.run(command, cwd=ROOT, capture_output=True, check=False)
+        except OSError:
+            return None
+        codes.add(done.returncode)
+    if 1 in codes:
+        return True
+    return False if codes == {0} else None
+
+
 def _size_differences(scales: Sequence[tuple[str, Sequence[ArmScore], ArmScore]]) -> list[str]:
     """Per scale, the arms far from the ``mha`` arm in size; ``(label, arms, mha)`` each."""
     out = []
@@ -334,9 +421,18 @@ def render(plan: SweepPlan, directory: Path) -> str:
     results = Results(directory)
     choice_s, choice_m = results.lr_choice("s"), results.lr_choice("m")
     scores = []
+    base_means: dict[str, float] = {}  # over the scale's own seeds, arms with two or more
+    chosen: set[str] = set()  # arms with a seed added
+    third_seeds_in = False
     for arm in plan.arms:
         required, added = split_seeds(plan, arm, "s")
-        scores.append(results.score("s", arm, required, choice_s[arm.family]["lr"], added))
+        score = results.score("s", arm, required, choice_s[arm.family]["lr"], added)
+        scores.append(score)
+        if len(required) >= 2:
+            base_means[arm.name] = statistics.fmean(score.losses[: len(required)])
+        if added:
+            chosen.add(arm.name)
+            third_seeds_in = third_seeds_in or len(score.losses) > len(required)
     ranked = leaderboard(scores)
     std = pooled_std(ranked)
     threshold = 2 * std
@@ -354,10 +450,8 @@ def render(plan: SweepPlan, directory: Path) -> str:
         required, added = split_seeds(plan, arm, "m")
         proxy_m.append(results.score("m", arm, required, entry["lr"], added))
     if results.absent:
-        print(
-            f"warning: no result yet, so left out: {', '.join(results.absent)}",
-            file=sys.stderr,
-        )
+        names = ", ".join(run for _, run in results.absent)
+        print(f"warning: no result yet, so left out: {names}", file=sys.stderr)
     proxy_m = leaderboard(proxy_m)
     by_name = {s.name: s for s in scores}
     means_m = [s.mean for s in proxy_m]
@@ -369,10 +463,20 @@ def render(plan: SweepPlan, directory: Path) -> str:
     mha_m = next(s for s in proxy_m if s.name == "mha")
     mha_s = by_name["mha"]
     commits = ", ".join(f"`{c}`" for c in sorted(results.commits))
-    note = SWEEP_NOTE if results.commits == KNOWN_COMMITS else ""
+    note = ""
+    if results.commits == KNOWN_COMMITS:
+        records = results.failure_records()
+        if records:
+            listed = ", ".join(f"`{run}`" for run in records)
+            note = f"{SWEEP_NOTE} The {RETRIED} Failure records are on disk for: {listed}."
+        else:
+            note = f"{SWEEP_NOTE} No failure record is committed: the {RETRIED}"
     if results.added_commits:
         added_commits = ", ".join(f"`{c}`" for c in sorted(results.added_commits))
         note += f" The runs of the seeds added afterwards record {added_commits}."
+    changed = src_changed(sorted(results.commits | results.added_commits))
+    if changed is not None:
+        note += SRC_DIFFERS if changed else SRC_SAME
 
     lines = [
         "# E1 proxy results (4M and 13M, Mac)",
@@ -380,8 +484,7 @@ def render(plan: SweepPlan, directory: Path) -> str:
         "Generated by `scripts/e1_proxy_tables.py` from the result files in `results/e1_proxy_s/`",
         "and `results/e1_proxy_m/`. Do not edit by hand.",
         "",
-        f"Results of the E1 proxy sweep, finished at commit `{SWEEP_COMMIT}` (the result files "
-        f"record {commits}).{note} "
+        f"Results of the E1 proxy sweep. The result files record commits {commits}.{note} "
         f"Runs from {min(results.started)} to {max(results.finished)} (UTC).",
         "",
         "**Proxy scale, not the 30M base model.** Loss is the final validation loss; lower is "
@@ -392,7 +495,8 @@ def render(plan: SweepPlan, directory: Path) -> str:
         "## 4M leaderboard",
         "",
         f"All {len(ranked)} arms, each at its family's chosen LR. ± is the half-range over seeds "
-        "(half of the largest loss minus the smallest), not a confidence interval.",
+        "(half of the largest loss minus the smallest), not a confidence interval."
+        + _half_range_note(ranked),
         "",
     ]
     lines += _table(
@@ -510,14 +614,28 @@ def render(plan: SweepPlan, directory: Path) -> str:
         f"- LRs were tuned per family on one representative ({reps}), at 4M and on one seed, so "
         "other arms may be off their optimum. The representatives' LRs were picked on the same "
         "validation loss that is reported here, which can favour them.",
-        _seed_caveat(ranked),
+        _seed_caveat(ranked)
+        + (_selection_caveat(base_means, chosen, plan.seeds["s"]) if third_seeds_in else ""),
         "- The recurrent family runs with no positional signal (`nope`); its mixers accept no "
         "other.",
         "- Speeds are Mac MPS with reference kernels, not efficiency claims. They also move with "
         f"machine load: the `mha` runs of the LR sweep ranged from {min(mha_speeds):,.0f} to "
         f"{max(mha_speeds):,.0f} tok/s.",
     ]
+    if results.absent:
+        missing = []
+        for scale, run in results.absent:
+            why = results.why_absent(scale, run)
+            missing.append(f"`{run}`" if why is None else f"`{run}` ({why})")
+        lines.append(f"- Planned but no result, so not in any number here: {', '.join(missing)}.")
     return "\n".join(lines) + "\n"
+
+
+def _same(committed: str, rendered: str) -> bool:
+    """Whether the file is current; a ``src/`` sentence git cannot check here is not held."""
+    if SRC_SAME not in rendered and SRC_DIFFERS not in rendered:
+        committed = committed.replace(SRC_SAME, "").replace(SRC_DIFFERS, "")
+    return committed == rendered
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -534,7 +652,7 @@ def main(argv: list[str] | None = None) -> int:
     out = args.results_dir / SUMMARY
     if args.check:
         sys.stdout.write(text)
-        if not out.is_file() or out.read_text(encoding="utf-8") != text:
+        if not out.is_file() or not _same(out.read_text(encoding="utf-8"), text):
             print(f"{out} is stale; run scripts/e1_proxy_tables.py", file=sys.stderr)
             return 1
         return 0

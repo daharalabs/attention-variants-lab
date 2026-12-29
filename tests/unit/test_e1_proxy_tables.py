@@ -9,6 +9,7 @@ from __future__ import annotations
 import importlib
 import json
 import math
+import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -288,13 +289,15 @@ def _add_third_seed(arms_file: Path, *names: str) -> None:
     arms_file.write_text(yaml.safe_dump(raw), encoding="utf-8")
 
 
-def test_a_planned_third_seed_without_a_result_changes_nothing(
+def test_a_planned_third_seed_without_a_result_only_adds_a_caveat(
     fake: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
 ) -> None:
     before = _render(fake)
     assert capsys.readouterr().err == ""
     _add_third_seed(fake[1], "mha", "gqa")
-    assert _render(fake) == before
+    pending = "`mha_lr2e-3_seed2`, `gqa_lr2e-3_seed2`."
+    caveat = f"- Planned but no result, so not in any number here: {pending}\n"
+    assert _render(fake) == before + caveat
     err = capsys.readouterr().err
     assert "left out: mha_lr2e-3_seed2, gqa_lr2e-3_seed2" in err
 
@@ -329,9 +332,118 @@ def test_three_seeds_are_all_used(fake: tuple[Path, Path]) -> None:
     assert "the widest is `mha` at ±0.2000" in text
     assert "Seeds at 4M: three for `mha`, `gqa`; two for `linear`; one for `kda`." in text
     assert "Two seeds per arm" not in text
-    assert "(the result files record `0123456`)" in text
+    assert "The result files record commits `0123456`." in text
     assert "The runs of the seeds added afterwards record `fedcba9`." in text
     assert "13M has one seed" in text
+    assert "Planned but no result" not in text
+    assert "about 1.5 times as large for three seeds as for two" in text
+    assert "A mean ± half-range need not contain every seed." in text
+    # on seeds 0 and 1: mha 2.1, gqa 2.3, then linear 3.0 without a third seed
+    caveat = next(line for line in text.splitlines() if line.startswith("- Seeds at 4M"))
+    assert "planned for the 2 arms with the best means over seeds 0 and 1." in caveat
+    assert "against the arms ranked 3 and below (regression to the mean" in caveat
+    assert "rank 3 (`linear`) was 0.7000 behind rank 2 (`gqa`)." in caveat
+
+
+def test_third_seeds_not_picked_from_the_top_are_said_to_be_chosen(
+    fake: tuple[Path, Path],
+) -> None:
+    results, arms_file = fake
+    _add_third_seed(arms_file, "linear")
+    _save(results, _result("e1_proxy_s", "linear", CHOSEN["recurrent"], 2, 3.0))
+    text = _render(fake)
+    assert "planned for 1 chosen arms only" in text
+    assert "with the best means" not in text
+
+
+def _fail_record(results: Path, run: str, status: str, reason: str) -> None:
+    record = {"run": run, "status": status, "reason": reason}
+    _write(results / "e1_proxy_s" / "failed" / f"{run}.json", record)
+
+
+def test_a_planned_seed_without_a_result_is_named_in_the_caveats(
+    fake: tuple[Path, Path],
+) -> None:
+    results, arms_file = fake
+    _add_third_seed(arms_file, "mha", "gqa")
+    reason = "DivergedError: loss is nan, see /Users/someone/repo/logs/x.log"
+    _fail_record(results, "mha_lr2e-3_seed2", "diverged", reason)
+    text = _render(fake)
+    line = next(line for line in text.splitlines() if "Planned but no result" in line)
+    assert line == (
+        "- Planned but no result, so not in any number here: `mha_lr2e-3_seed2` (diverged: "
+        "DivergedError: loss is nan, see ~/repo/logs/x.log), `gqa_lr2e-3_seed2`."
+    )
+    assert "someone" not in text
+    assert "regression to the mean" not in text  # no third seed is in yet
+    assert "half-range grows" not in text
+
+
+def test_the_no_failure_record_note_is_qualified_when_one_exists(
+    fake: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    results, _ = fake
+    monkeypatch.setattr(tables, "KNOWN_COMMITS", {"0123456"})
+    assert "No failure record is committed" in _render(fake)
+    _fail_record(results, "linear_lr2e-3_seed0", "diverged", "DivergedError: nan")
+    text = _render(fake)
+    assert "No failure record is committed" not in text
+    assert "Failure records are on disk for: `linear_lr2e-3_seed0`." in text
+    assert "were run again and finished." in text
+
+
+@pytest.mark.parametrize(
+    ("changed", "sentence"),
+    [(False, "is unchanged across"), (True, "differs between"), (None, None)],
+)
+def test_header_says_what_git_found_about_src(
+    fake: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    changed: bool | None,
+    sentence: str | None,
+) -> None:
+    monkeypatch.setattr(tables, "src_changed", lambda commits: changed)
+    header = _render(fake).split("## 4M leaderboard")[0]
+    assert "finished at commit" not in header
+    assert "The result files record commits `0123456`." in header
+    if sentence is None:
+        assert "`src/`" not in header
+    else:
+        assert f"Training code under `src/` {sentence} the result commits." in header
+
+
+def test_src_changed_compares_the_commits_with_git(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def git(*args: str) -> str:
+        identity = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+        command = ["git", *identity, "-c", "commit.gpgsign=false", *args]
+        done = subprocess.run(command, cwd=tmp_path, check=True, capture_output=True, text=True)
+        return done.stdout.strip()
+
+    def commit(path: str, content: str) -> str:
+        (tmp_path / path).parent.mkdir(exist_ok=True)
+        (tmp_path / path).write_text(content, encoding="utf-8")
+        git("add", path)
+        git("commit", "-q", "--no-verify", "-m", path)
+        return git("rev-parse", "HEAD")
+
+    git("init", "-q")
+    first = commit("src/a.py", "a = 1\n")
+    docs = commit("docs/a.md", "a\n")
+    code = commit("src/a.py", "a = 2\n")
+    monkeypatch.setattr(tables, "ROOT", tmp_path)
+    assert tables.src_changed([first, docs]) is False
+    assert tables.src_changed([first, docs, code]) is True
+    assert tables.src_changed([first, "0" * 40]) is None
+    assert tables.src_changed([first]) is None
+
+
+def test_check_accepts_the_src_sentence_where_git_cannot_check_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(tables, "src_changed", lambda commits: None)  # a shallow clone
+    assert tables.main(["--check"]) == 0
 
 
 def test_check_writes_nothing_and_fails_until_the_file_is_current(
