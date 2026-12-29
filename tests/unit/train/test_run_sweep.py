@@ -22,6 +22,7 @@ from typing import Any
 
 import pytest
 import torch
+import yaml
 
 from attnlab.train.results import validate_run_result
 
@@ -259,6 +260,57 @@ def test_seed_runs_follow_each_scale_and_arm_with_slow_arms_last(run_sweep: Modu
     assert [(r.arm.name, r.seed) for r in middle] == [(name, 0) for name in plan.proxy_m_arms]
     kda = run_sweep.seed_runs(plan, "m", [plan.arm("kda")], choice)
     assert [r.seed for r in kda] == [0]  # the arm's own list holds at every scale
+
+
+def _arms_file(tmp_path: Path, **seeds: Any) -> Path:
+    """The real arms file, with ``seeds`` set to the given value on each named arm."""
+    raw = yaml.safe_load((ROOT / "configs" / "e1_arms.yaml").read_text(encoding="utf-8"))
+    for arm in raw["arms"]:
+        arm.pop("seeds", None)
+        if arm["name"] in seeds:
+            arm["seeds"] = seeds[arm["name"]]
+    path = tmp_path / "arms.yaml"
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    return path
+
+
+def test_an_arms_seed_mapping_applies_only_at_the_scales_it_names(
+    run_sweep: ModuleType, tmp_path: Path
+) -> None:
+    path = _arms_file(
+        tmp_path, mha={"s": [0, 1, 2]}, gqa={"s": [0, 1, 2], "m": [0, 1]}, mqa={"m": [3]}, kda=[0]
+    )
+    plan = run_sweep.load_plan(path)
+    seeds = {
+        name: (plan.arm_seeds(plan.arm(name), "s"), plan.arm_seeds(plan.arm(name), "m"))
+        for name in ("mha", "gqa", "mqa", "kda", "diff")
+    }
+    assert seeds == {
+        "mha": ((0, 1, 2), (0,)),  # m falls back to the scale's list
+        "gqa": ((0, 1, 2), (0, 1)),
+        "mqa": ((0, 1), (3,)),  # s falls back to the scale's list
+        "kda": ((0,), (0,)),  # a list holds at every scale
+        "diff": ((0, 1), (0,)),  # no seeds of its own
+    }
+
+
+@pytest.mark.parametrize(
+    ("seeds", "message"),
+    [
+        ({"s": [0, 1], "l": [0]}, "keys from"),
+        ({}, "keys from"),
+        ({"s": []}, r"seeds\.s: a seed list must be a non-empty list of distinct seeds"),
+        ({"s": [0, 2, 2]}, "distinct seeds"),
+        ({"m": 2}, r"seeds\.m: a seed list"),
+        ([], "non-empty list"),
+        ([1, 1], "distinct seeds"),
+    ],
+)
+def test_bad_arm_seeds_are_refused(
+    run_sweep: ModuleType, tmp_path: Path, seeds: Any, message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        run_sweep.load_plan(_arms_file(tmp_path, mha=seeds))
 
 
 def test_missing_representative_runs_are_named(run_sweep: ModuleType, tmp_path: Path) -> None:
