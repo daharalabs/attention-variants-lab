@@ -10,6 +10,7 @@ import importlib
 import json
 import math
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -169,6 +170,60 @@ def test_a_missing_seed_is_an_error(fake: tuple[Path, Path]) -> None:
     (results / "e1_proxy_s" / "gqa_lr2e-3_seed1.json").unlink()
     with pytest.raises(ValueError, match="gqa_lr2e-3_seed1"):
         _render(fake)
+
+
+def _edit(path: Path, change: Callable[[dict[str, Any]], None]) -> None:
+    obj = json.loads(path.read_text(encoding="utf-8"))
+    change(obj)
+    _write(path, obj)
+
+
+def _set_params(results: Path, arm: str, params: int) -> None:
+    for path in results.glob(f"e1_proxy_*/{arm}_lr*.json"):
+        _edit(path, lambda r: r["metrics"].update(num_non_embedding_params=params))
+
+
+def test_size_caveat_names_larger_and_smaller_arms(fake: tuple[Path, Path]) -> None:
+    results, _ = fake
+    assert "not matched for size" not in _render(fake)
+    _set_params(results, "gqa", 2_500_000)  # 25% above mha's 2M
+    _set_params(results, "linear", 1_700_000)  # 15% below
+    _set_params(results, "kda", 1_850_000)  # 7.5% below: inside the margin
+    caveat = next(line for line in _render(fake).splitlines() if "not matched for size" in line)
+    assert "more than 10% from those of `mha`" in caveat
+    for scale in ("4M", "13M"):
+        assert f"at {scale} (`mha` 2.00M), larger `gqa` 2.50M and smaller `linear` 1.70M" in caveat
+    assert "kda" not in caveat
+
+
+def test_lr_table_shows_a_diverged_lr(fake: tuple[Path, Path]) -> None:
+    results, _ = fake
+    (results / "e1_proxy_s" / "linear_lr2e-3_seed0.json").unlink()
+    path = results / "e1_proxy_s" / "lr_choice.json"
+    _edit(path, lambda c: c["recurrent"].update(diverged=["2e-3"]))
+    rows = _section(_render(fake), "LR sweep (4M, seed 0)")
+    assert rows[1] == ["recurrent", "`linear`", "**3.0000** (chosen)", "diverged"]
+
+
+@pytest.mark.parametrize(
+    ("key", "message"),
+    [("proxy_s_lr", "disagree on family softmax"), ("lr", "not the Proxy-S choice x 256/384")],
+)
+def test_disagreeing_lr_choices_are_refused(
+    fake: tuple[Path, Path], key: str, message: str
+) -> None:
+    results, _ = fake
+    path = results / "e1_proxy_m" / "lr_choice.json"
+    _edit(path, lambda c: c["softmax"].update({key: c["softmax"][key] * 2}))
+    with pytest.raises(ValueError, match=message):
+        _render(fake)
+
+
+def test_13m_arms_within_the_4m_threshold_are_reported_as_ties(fake: tuple[Path, Path]) -> None:
+    text = _render(fake)  # threshold 2 * sqrt(0.02 / 3) = 0.1633; 13M losses 1.4, 1.5, 2.5
+    assert "13M has one seed, so it has no seed spread of its own" in text
+    assert "The top 2 arms (1.4000 to 1.5000) lie within it, so their order is unresolved." in text
+    assert "Tie groups at 13M, built as at 4M: `gqa`, `mha`; `linear`." in text
 
 
 def test_13m_table_ranks_both_scales(fake: tuple[Path, Path]) -> None:

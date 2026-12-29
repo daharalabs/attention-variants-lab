@@ -39,7 +39,8 @@ SWEEP_NOTE = (
     "committed: the two 13M runs that failed once (`gated_deltanet` and `linear`, a macOS Metal "
     "compiler outage) were run again and finished."
 )
-SIZE_MARGIN = 1.1  # an arm this much larger than the mha arm is named in the caveats
+SIZE_MARGIN = 0.10  # an arm this much larger or smaller than mha is named in the caveats
+M_LR_FACTOR = 256 / 384  # a Proxy-M LR is the Proxy-S choice times d_model S / d_model M
 
 
 @dataclass(frozen=True)
@@ -208,6 +209,47 @@ def _lr_table(plan: SweepPlan, results: Results, choice: dict[str, Any]) -> list
     return _table(header, rows, "ll" + "r" * len(plan.lr_grid))
 
 
+def _proxy_m_ties(ranked: Sequence[ArmScore], threshold: float) -> list[str]:
+    """What the 13M order can and cannot tell apart, by the 4M tie threshold."""
+    groups = tie_groups(ranked, threshold)
+    top = groups[0]
+    seeds = max(len(s.losses) for s in ranked)
+    spread = "one seed, so it has no seed spread of its own" if seeds == 1 else f"{seeds} seeds"
+    text = f"13M has {spread}; ties here use the 4M threshold ({threshold:.4f}). "
+    if len(top) > 1:
+        text += (
+            f"The top {len(top)} arms ({top[0].mean:.4f} to {top[-1].mean:.4f}) lie within it, "
+            "so their order is unresolved."
+        )
+    else:
+        text += f"`{top[0].name}` leads the next arm by at least that much."
+    listed = "; ".join(", ".join(f"`{s.name}`" for s in group) for group in groups)
+    return [
+        text,
+        "",
+        f"Tie groups at 13M, built as at 4M: {listed}. Further tied pairs across these groups: "
+        f"{cross_group_ties(groups, threshold)}.",
+    ]
+
+
+def _size_differences(scales: Sequence[tuple[str, Sequence[ArmScore], ArmScore]]) -> list[str]:
+    """Per scale, the arms far from the ``mha`` arm in size; ``(label, arms, mha)`` each."""
+    out = []
+    for label, scores, mha in scales:
+        sides = []
+        for word, sign in (("larger", 1), ("smaller", -1)):
+            names = [
+                f"`{s.name}` {_millions(s.params)}"
+                for s in sorted(scores, key=lambda s: s.name)
+                if sign * (s.params / mha.params - 1) > SIZE_MARGIN
+            ]
+            if names:
+                sides.append(f"{word} {', '.join(names)}")
+        if sides:
+            out.append(f"at {label} (`mha` {_millions(mha.params)}), {' and '.join(sides)}")
+    return out
+
+
 def render(plan: SweepPlan, directory: Path) -> str:
     """The summary of the result files under ``directory``."""
     results = Results(directory)
@@ -225,8 +267,11 @@ def render(plan: SweepPlan, directory: Path) -> str:
     for name in plan.proxy_m_arms:
         arm = plan.arm(name)
         entry = choice_m[arm.family]
-        if entry["proxy_s_lr"] != choice_s[arm.family]["lr"]:
+        lr_s = choice_s[arm.family]["lr"]
+        if not math.isclose(entry["proxy_s_lr"], lr_s):
             raise ValueError(f"the two lr_choice.json files disagree on family {arm.family}")
+        if not math.isclose(entry["lr"], lr_s * M_LR_FACTOR):
+            raise ValueError(f"{arm.name}: its 13M LR is not the Proxy-S choice x 256/384")
         proxy_m.append(results.score("m", arm, plan.arm_seeds(arm, "m"), entry["lr"]))
     proxy_m = leaderboard(proxy_m)
     by_name = {s.name: s for s in scores}
@@ -351,18 +396,9 @@ def render(plan: SweepPlan, directory: Path) -> str:
         "lrrrrr",
     )
     lines += ["", f"Spearman rho between the 4M and 13M ranks: **{rho:.3f}**."]
+    lines += ["", *_proxy_m_ties(proxy_m, threshold)]
 
-    larger = []
-    for label, group_, mha in (("4M", ranked, mha_s), ("13M", proxy_m, mha_m)):
-        names = [
-            f"`{s.name}` {_millions(s.params)}"
-            for s in sorted(group_, key=lambda s: s.name)
-            if s.params > SIZE_MARGIN * mha.params
-        ]
-        if names:
-            larger.append(
-                f"at {label}, {', '.join(names)} against {_millions(mha.params)} for `mha`"
-            )
+    sizes = _size_differences((("4M", ranked, mha_s), ("13M", proxy_m, mha_m)))
     mha_speeds = [
         float(results.run("s", "mha", lr, 0)["metrics"]["train_tokens_per_s"])
         for lr in plan.lr_grid
@@ -377,8 +413,11 @@ def render(plan: SweepPlan, directory: Path) -> str:
         "",
         "- Proxy scale. Nothing here is confirmed at 30M.",
     ]
-    if larger:
-        lines.append(f"- Arms are not matched for size: {'; '.join(larger)}.")
+    if sizes:
+        lines.append(
+            "- Arms are not matched for size. Non-embedding parameters more than "
+            f"{SIZE_MARGIN:.0%} from those of `mha`: {'; '.join(sizes)}."
+        )
     lines += [
         f"- LRs were tuned per family on one representative ({reps}), at 4M and on one seed, so "
         "other arms may be off their optimum. The representatives' LRs were picked on the same "
