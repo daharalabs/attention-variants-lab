@@ -247,11 +247,14 @@ def test_seed_runs_follow_each_scale_and_arm_with_slow_arms_last(run_sweep: Modu
     plan = run_sweep.load_plan()
     choice = {f: {"lr": 2e-3} for f in run_sweep.FAMILIES}
     runs = run_sweep.seed_runs(plan, "s", list(plan.arms), choice)
-    assert len(runs) == len({r.name for r in runs}) == 55  # 27 arms x 2 seeds, kda x 1
-    assert [r.seed for r in runs[:52]] == [0] * 26 + [1] * 26  # a whole seed 0 comes first
-    assert [(r.arm.name, r.seed) for r in runs[-3:]] == [
+    # 27 arms x 2 seeds, a third seed for 10 of them, kda x 1
+    assert len(runs) == len({r.name for r in runs}) == 65
+    # a whole seed 0 comes first, then seed 1, then the third seeds
+    assert [r.seed for r in runs[:61]] == [0] * 26 + [1] * 26 + [2] * 9
+    assert [(r.arm.name, r.seed) for r in runs[-4:]] == [
         ("mha_shaw", 0),
         ("mha_shaw", 1),
+        ("mha_shaw", 2),
         ("kda", 0),
     ]
     assert "mha_lr2e-3_seed0" in {r.name for r in run_sweep.lr_runs(plan)} & {r.name for r in runs}

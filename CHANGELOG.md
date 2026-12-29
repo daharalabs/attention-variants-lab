@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- E1 proxy seeds: the top 10 arms of the 4M leaderboard get a third Proxy-S seed, seed 2
+  (`configs/e1_arms.yaml`), to firm up the seed-noise estimate and the tie threshold; Proxy-M
+  stays at seed 0. An arm's `seeds` may now be a mapping per scale (`{s: [0, 1, 2]}`), a scale it
+  leaves out keeping the scale's list. `scripts/e1_proxy_tables.py` uses a third seed once its
+  result exists, pooling the seed standard deviation by degrees of freedom; the committed summary
+  is unchanged until then (#11).
 - E1 proxy LR grid: 8e-3 and then 1.6e-2 added (`configs/e1_arms.yaml`). With 1e-3, 2e-3 and
   4e-3, the softmax, window and recurrent families chose 4e-3 at the grid's top edge; with 8e-3,
   recurrent improved again (4.800 to 4.730) and sat at the new edge (#11).

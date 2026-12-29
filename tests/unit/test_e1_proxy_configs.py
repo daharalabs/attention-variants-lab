@@ -131,6 +131,25 @@ def test_the_plan_lists_28_arms_by_family() -> None:
     )
 
 
+def test_the_top_10_arms_of_the_4m_leaderboard_have_a_third_seed_at_proxy_s_only() -> None:
+    third = {
+        "gated_deltanet",
+        "sliding_window",
+        "gqa",
+        "mha_param_matched",
+        "streaming_sink",
+        "gated_attention",
+        "mha_shaw",
+        "mqa",
+        "topk",
+        "mha",
+    }
+    for arm in PLAN.arms:
+        expected = (0, 1, 2) if arm.name in third else (0,) if arm.name == "kda" else (0, 1)
+        assert PLAN.arm_seeds(arm, "s") == expected, arm.name
+        assert PLAN.arm_seeds(arm, "m") == (0,), arm.name
+
+
 def test_arm_names_say_what_the_arm_changes() -> None:
     sweep = _sweep("s")
     for arm in PLAN.arms:
