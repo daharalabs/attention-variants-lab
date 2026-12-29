@@ -1,0 +1,251 @@
+"""``scripts/e1_proxy_tables.py``: the E1 proxy summary tables, on small fake result files.
+
+The last two tests read the committed results: every file is a valid run result, and the
+committed ``results/e1_proxy/SUMMARY.md`` is what the script makes of them.
+"""
+
+from __future__ import annotations
+
+import importlib
+import json
+import math
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+from attnlab.train.results import validate_run_result
+
+pytestmark = pytest.mark.unit
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))  # the script imports its neighbour, run_sweep
+tables = importlib.import_module("e1_proxy_tables")
+run_sweep = importlib.import_module("run_sweep")
+
+# arm -> (family, losses at Proxy-S, one per seed, loss at Proxy-M)
+ARMS = {
+    "mha": ("softmax", (2.0, 2.2), 1.5),
+    "gqa": ("softmax", (2.3, 2.3), 1.4),
+    "linear": ("recurrent", (3.0, 3.0), 2.5),
+    "kda": ("recurrent", (1.0,), None),
+}
+GRID = (1e-3, 2e-3)
+CHOSEN = {"softmax": 2e-3, "recurrent": 1e-3}
+REPRESENTATIVE = {"softmax": "mha", "recurrent": "linear"}
+M_FACTOR = 256 / 384
+
+
+def _result(experiment: str, arm: str, lr: float, seed: int, loss: float) -> dict[str, Any]:
+    name = f"{arm}_lr{run_sweep.format_lr(lr)}_seed{seed}"
+    step = {"step": 0, "train_loss": 9.0, "train_loss_avg": 9.0, "val_loss": None}
+    return {
+        "schema_version": 2,
+        "experiment": experiment,
+        "run": name,
+        "seed": seed,
+        "git_commit": "0123456789abcdef",
+        "git_dirty": False,
+        "device": "mps",
+        "torch_version": "2.0",
+        "numpy_version": "2.0",
+        "data_meta_sha256": None,
+        "config": {"optim": {"lr": lr}},
+        "started_at": "2026-01-02T00:00:00+00:00",
+        "finished_at": "2026-01-03T00:00:00+00:00",
+        "resumes": [],
+        "metrics": {
+            "final_train_loss": loss,
+            "final_train_loss_avg": loss,
+            "final_val_loss": loss,
+            "train_tokens_per_s": 1000.0 * (seed + 1),
+            "tokens_seen": 1_000_000,
+            "num_params": 3_000_000,
+            "num_embedding_params": 1_000_000,
+            "num_non_embedding_params": 2_000_000,
+            "device_name": None,
+            "softmax_impls": [],
+            "history": [{**step, "lr": lr, "train_seconds": None}],
+        },
+    }
+
+
+def _write(path: Path, obj: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(obj), encoding="utf-8")
+
+
+def _save(results: Path, result: dict[str, Any]) -> None:
+    _write(results / result["experiment"] / f"{result['run']}.json", result)
+
+
+@pytest.fixture
+def fake(tmp_path: Path) -> tuple[Path, Path]:
+    """A results directory and an arms file for the four arms of ``ARMS``."""
+    arms: list[dict[str, Any]] = [
+        {"name": name, "family": family, "overrides": []} for name, (family, _, _) in ARMS.items()
+    ]
+    arms[-1]["seeds"] = [0]  # kda
+    arms_file = tmp_path / "arms.yaml"
+    arms_file.write_text(
+        yaml.safe_dump(
+            {
+                "arms": arms,
+                "lr_grid": {"s": list(GRID)},
+                "lr_representative": REPRESENTATIVE,
+                "seeds": {"s": [0, 1], "m": [0]},
+                "run_last": [],
+                "proxy_m_arms": ["mha", "gqa", "linear"],
+                "proxy_m_lr_rule": "proxy_s_lr_x_width_ratio",
+            }
+        ),
+        encoding="utf-8",
+    )
+    results = tmp_path / "results"
+    for name, (family, losses, loss_m) in ARMS.items():
+        for seed, loss in enumerate(losses):
+            _save(results, _result("e1_proxy_s", name, CHOSEN[family], seed, loss))
+        if loss_m is not None:
+            lr_m = CHOSEN[family] * M_FACTOR
+            _save(results, _result("e1_proxy_m", name, lr_m, 0, loss_m))
+    # The representatives' other LR (worse), and a better-looking run of another arm at a LR its
+    # family did not choose: it must not reach the leaderboard.
+    _save(results, _result("e1_proxy_s", "mha", 1e-3, 0, 4.0))
+    _save(results, _result("e1_proxy_s", "linear", 2e-3, 0, 4.5))
+    _save(results, _result("e1_proxy_s", "gqa", 1e-3, 0, 0.5))
+    choice = {f: {"lr": lr, "diverged": []} for f, lr in CHOSEN.items()}
+    _write(results / "e1_proxy_s" / "lr_choice.json", choice)
+    _write(
+        results / "e1_proxy_m" / "lr_choice.json",
+        {f: {"lr": lr * M_FACTOR, "proxy_s_lr": lr} for f, lr in CHOSEN.items()},
+    )
+    return results, arms_file
+
+
+def _section(text: str, title: str) -> list[list[str]]:
+    """The body rows of the table in section ``title``, as lists of cells."""
+    body = text.split(f"## {title}\n")[1].split("\n## ")[0]
+    rows = [line for line in body.splitlines() if line.startswith("|")]
+    return [[cell.strip() for cell in row.strip("|").split("|")] for row in rows[2:]]
+
+
+def _render(fake: tuple[Path, Path]) -> str:
+    results, arms_file = fake
+    text: str = tables.render(run_sweep.load_plan(arms_file), results)
+    return text
+
+
+def test_leaderboard_ranks_each_arm_at_its_chosen_lr(fake: tuple[Path, Path]) -> None:
+    rows = _section(_render(fake), "4M leaderboard")
+    # rank, arm, family, mean, half-range, seeds, params, tok/s
+    assert [row[:6] for row in rows] == [
+        ["1", "`kda`", "recurrent", "1.0000", "n/a", "1"],
+        ["2", "`mha`", "softmax", "2.1000", "0.1000", "2"],
+        ["3", "`gqa`", "softmax", "2.3000", "0.0000", "2"],  # not the 0.5 at the other LR
+        ["4", "`linear`", "recurrent", "3.0000", "0.0000", "2"],
+    ]
+    assert rows[1][6:] == ["2.00M", "1,500"]
+
+
+def test_lr_table_marks_the_chosen_lr(fake: tuple[Path, Path]) -> None:
+    rows = _section(_render(fake), "LR sweep (4M, seed 0)")
+    assert rows == [
+        ["softmax", "`mha`", "4.0000", "**2.0000** (chosen)"],
+        ["recurrent", "`linear`", "**3.0000** (chosen)", "4.5000"],
+    ]
+
+
+def test_a_choice_that_is_not_the_sweeps_best_is_refused(fake: tuple[Path, Path]) -> None:
+    results, _ = fake
+    _save(results, _result("e1_proxy_s", "mha", 1e-3, 0, 1.0))
+    with pytest.raises(ValueError, match="best LR"):
+        _render(fake)
+
+
+def test_a_missing_seed_is_an_error(fake: tuple[Path, Path]) -> None:
+    results, _ = fake
+    (results / "e1_proxy_s" / "gqa_lr2e-3_seed1.json").unlink()
+    with pytest.raises(ValueError, match="gqa_lr2e-3_seed1"):
+        _render(fake)
+
+
+def test_13m_table_ranks_both_scales(fake: tuple[Path, Path]) -> None:
+    text = _render(fake)
+    # arm, 13M loss, 13M rank, 13M seeds, 4M mean, 4M rank among the same arms
+    assert _section(text, "13M check") == [
+        ["`gqa`", "1.4000", "1", "1", "2.3000", "2"],
+        ["`mha`", "1.5000", "2", "1", "2.1000", "1"],
+        ["`linear`", "2.5000", "3", "1", "3.0000", "3"],
+    ]
+    assert "Spearman rho between the 4M and 13M ranks: **0.500**." in text
+
+
+@pytest.mark.parametrize(
+    ("x", "y", "rho"),
+    [
+        ([1, 2, 3, 4], [10, 20, 30, 40], 1.0),
+        ([1, 2, 3, 4], [4, 3, 2, 1], -1.0),
+        ([1, 2, 3, 4], [1, 3, 2, 4], 0.8),  # 1 - 6 * 2 / (4 * 15)
+        ([1, 1, 2], [1, 2, 3], math.sqrt(3) / 2),  # a tie shares the mean rank
+    ],
+)
+def test_spearman(x: list[float], y: list[float], rho: float) -> None:
+    assert tables.spearman(x, y) == pytest.approx(rho)
+
+
+def test_pooled_std_and_tie_threshold(fake: tuple[Path, Path]) -> None:
+    def score(name: str, *losses: float) -> Any:
+        return tables.ArmScore(name, "softmax", losses, 1, 1, 1.0)
+
+    # variances 0.2^2/2 = 0.02 and 0; the one-seed arm has no part in the pool
+    scores = [score("a", 1.0, 1.2), score("b", 2.0, 2.0), score("c", 9.0)]
+    assert tables.pooled_std(scores) == pytest.approx(0.1)
+
+    # the fake arms: seed differences 0.2, 0, 0, so sqrt(0.02 / 3)
+    text = _render(fake)
+    std = math.sqrt(0.02 / 3)
+    assert f"Pooled seed standard deviation: **{std:.4f}**" in text
+    assert f"Tie threshold: **{2 * std:.4f}**" in text
+
+
+def test_tie_groups_hold_only_tied_pairs_and_count_the_rest() -> None:
+    ranked = [
+        tables.ArmScore(name, "softmax", (loss,), 1, 1, 1.0)
+        for name, loss in (("a", 1.0), ("b", 1.09), ("c", 1.15), ("d", 1.5))
+    ]
+    groups = tables.tie_groups(ranked, 0.1)
+    assert [[s.name for s in g] for g in groups] == [["a", "b"], ["c"], ["d"]]
+    assert tables.cross_group_ties(groups, 0.1) == 1  # b and c
+
+
+def test_check_writes_nothing_and_fails_until_the_file_is_current(
+    fake: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    results, arms_file = fake
+    args = ["--results-dir", str(results), "--arms-file", str(arms_file)]
+    out = results / "e1_proxy" / "SUMMARY.md"
+    assert tables.main([*args, "--check"]) == 1
+    assert not out.exists()
+    assert "# E1 proxy results" in capsys.readouterr().out
+    assert tables.main(args) == 0
+    assert tables.main([*args, "--check"]) == 0
+    out.write_text(out.read_text(encoding="utf-8") + "edited\n", encoding="utf-8")
+    assert tables.main([*args, "--check"]) == 1
+
+
+def test_committed_results_are_valid_run_results() -> None:
+    files = [
+        path
+        for scale in ("s", "m")
+        for path in (ROOT / "results" / f"e1_proxy_{scale}").glob("*.json")
+        if path.name != "lr_choice.json"
+    ]
+    assert files
+    for path in files:
+        validate_run_result(json.loads(path.read_text(encoding="utf-8")))
+
+
+def test_committed_summary_matches_the_committed_results() -> None:
+    assert tables.main(["--check"]) == 0
