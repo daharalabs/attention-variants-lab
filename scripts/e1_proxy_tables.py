@@ -32,9 +32,13 @@ ROOT = Path(__file__).resolve().parents[1]
 SUMMARY = Path("e1_proxy/SUMMARY.md")  # under the results directory
 EXPERIMENTS = {"s": "e1_proxy_s", "m": "e1_proxy_m"}
 SWEEP_COMMIT = "ec03722"  # where the sweep finished
-# The commits the runs record, and what is known to differ between them.
+# The commits this sweep's runs record, and what the result files themselves cannot say about it.
 KNOWN_COMMITS = {"a758b1f", "c620333", "ec03722"}
-KNOWN_COMMITS_NOTE = " Between these commits only the LR grid, tests and docs changed."
+SWEEP_NOTE = (
+    " Between these commits only the LR grid, tests and docs changed. No failure record is "
+    "committed: the two 13M runs that failed once (`gated_deltanet` and `linear`, a macOS Metal "
+    "compiler outage) were run again and finished."
+)
 SIZE_MARGIN = 1.1  # an arm this much larger than the mha arm is named in the caveats
 
 
@@ -235,7 +239,7 @@ def render(plan: SweepPlan, directory: Path) -> str:
     mha_m = next(s for s in proxy_m if s.name == "mha")
     mha_s = by_name["mha"]
     commits = ", ".join(f"`{c}`" for c in sorted(results.commits))
-    note = KNOWN_COMMITS_NOTE if results.commits == KNOWN_COMMITS else ""
+    note = SWEEP_NOTE if results.commits == KNOWN_COMMITS else ""
 
     lines = [
         "# E1 proxy results (4M and 13M, Mac)",
