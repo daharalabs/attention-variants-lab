@@ -21,6 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- E1 proxy results from that phase (#11): the result files under `results/e1_proxy_s/` (28 arms
+  at 4M, and the LR sweep) and `results/e1_proxy_m/` (8 arms at 13M), and
+  `results/e1_proxy/SUMMARY.md`, written from them by `scripts/e1_proxy_tables.py` (`--check`
+  fails if it is stale): the 4M leaderboard, the tie groups, the LR sweep and the 13M rank
+  check. These are proxy-scale numbers from a Mac, not results for the 30M base model.
 - E1 proxy phase, the breadth benchmark run for free on a Mac (#11): `configs/e1_proxy_s.yaml`
   (3.8M non-embedding parameters, 25M tokens) and `configs/e1_proxy_m.yaml` (12.8M, 50M);
   `configs/e1_arms.yaml`, the 28 arms with their LR grid, family representatives and seeds; and
@@ -28,7 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   family's LR from the sweep's result files, refuses a tree with uncommitted code, records
   failed and diverged runs, and keeps smoke runs under a separate experiment name. Proxy-S
   runs seeds 0 and 1 (KDA seed 0 only), Proxy-M seed 0 only, and the slow arms run last. The
-  design doc (§6.1) describes the phase. No results yet.
+  design doc (§6.1) describes the phase.
 - Sweep restarts are guarded: a diverged run is not launched again until its record is deleted;
   an interrupted run resumes only at the commit that started it; an existing result is rejected
   if the data on disk differs; a fresh result is checked before its checkpoints are cut down;
