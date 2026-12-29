@@ -18,7 +18,8 @@ Mac from sleeping through the sweep.
 Each run is ``python -m attnlab.train ... --resume latest`` named ``<arm>_lr<lr>_seed<seed>``,
 so the sweep can be stopped and started again at any time: a run with a result file is
 skipped, an interrupted one continues from its last checkpoint. Phase ``seeds`` runs the
-scale's seeds (``seeds.s``, ``seeds.m``; an arm's own ``seeds`` replace them), all arms of one
+scale's seeds (``seeds.s``, ``seeds.m``; an arm's own ``seeds`` replace them: a list at every
+scale, a mapping such as ``{s: [0, 1, 2]}`` only at the scales it names), all arms of one
 seed before the next, with the slow ``run_last`` arms after everything else. Files, under
 ``--results-root`` (default: the repository root; a relative path is relative to it)::
 
@@ -119,13 +120,15 @@ class RunLocked(RuntimeError):
 class Arm:
     """One E1 arm: its name in run names, its family and its config overrides.
 
-    ``seeds`` is the arm's own seed list; ``None`` means the scale's list.
+    The arm's own seeds are ``seeds``, one list for every scale, or ``scale_seeds``, ``(scale,
+    list)`` pairs for the scales they name. A scale with neither runs the scale's list.
     """
 
     name: str
     family: str
     overrides: tuple[str, ...]
     seeds: tuple[int, ...] | None = None
+    scale_seeds: tuple[tuple[str, tuple[int, ...]], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -140,7 +143,9 @@ class SweepPlan:
     run_last: tuple[str, ...]  # slow arms, run at the end of a phase, in this order
 
     def arm_seeds(self, arm: Arm, scale: str) -> tuple[int, ...]:
-        return self.seeds[scale] if arm.seeds is None else arm.seeds
+        if arm.seeds is not None:
+            return arm.seeds
+        return dict(arm.scale_seeds).get(scale, self.seeds[scale])
 
     def arm(self, name: str) -> Arm:
         for arm in self.arms:
@@ -254,20 +259,15 @@ class Summary:
 def load_plan(path: Path = ARMS_FILE) -> SweepPlan:
     """Read and check the arm list and sweep plan; raise ``ValueError`` if it is inconsistent."""
     raw = yaml.safe_load(path.read_text(encoding="utf-8"))
-    arms = tuple(
-        Arm(
-            a["name"],
-            a["family"],
-            tuple(a["overrides"]),
-            tuple(a["seeds"]) if "seeds" in a else None,
-        )
-        for a in raw["arms"]
-    )
+    arms = tuple(_load_arm(a, path.name) for a in raw["arms"])
     plan = SweepPlan(
         arms=arms,
         lr_grid=tuple(float(lr) for lr in raw["lr_grid"]["s"]),
         lr_representative=dict(raw["lr_representative"]),
-        seeds={scale: tuple(raw["seeds"][scale]) for scale in SCALE_CONFIGS},
+        seeds={
+            scale: _seed_list(raw["seeds"][scale], f"{path.name}: seeds.{scale}")
+            for scale in SCALE_CONFIGS
+        },
         proxy_m_arms=tuple(raw["proxy_m_arms"]),
         run_last=tuple(raw["run_last"]),
     )
@@ -287,12 +287,34 @@ def load_plan(path: Path = ARMS_FILE) -> SweepPlan:
         raise ValueError(f"{path.name}: run_last names an arm twice")
     if len({format_lr(lr) for lr in plan.lr_grid}) != len(plan.lr_grid) or not plan.lr_grid:
         raise ValueError(f"{path.name}: lr_grid.s must hold distinct learning rates")
-    for seeds in [*plan.seeds.values(), *(a.seeds for a in arms if a.seeds is not None)]:
-        if not seeds or len(set(seeds)) != len(seeds):
-            raise ValueError(f"{path.name}: every seed list must hold distinct seeds")
     if raw["proxy_m_lr_rule"] != PROXY_M_LR_RULE:
         raise ValueError(f"{path.name}: the only proxy_m_lr_rule is {PROXY_M_LR_RULE!r}")
     return plan
+
+
+def _seed_list(value: Any, where: str) -> tuple[int, ...]:
+    if not isinstance(value, list) or not value or len(set(value)) != len(value):
+        raise ValueError(f"{where}: a seed list must be a non-empty list of distinct seeds")
+    return tuple(value)
+
+
+def _load_arm(raw: dict[str, Any], file: str) -> Arm:
+    """One entry of ``arms``; its ``seeds`` may be a list or a mapping from scale to list."""
+    name, family, overrides = raw["name"], raw["family"], tuple(raw["overrides"])
+    if "seeds" not in raw:
+        return Arm(name, family, overrides)
+    seeds, where = raw["seeds"], f"{file}: arm {name!r} seeds"
+    if not isinstance(seeds, dict):
+        return Arm(name, family, overrides, _seed_list(seeds, where))
+    unknown = [scale for scale in seeds if scale not in SCALE_CONFIGS]
+    if unknown or not seeds:
+        raise ValueError(
+            f"{where}: a mapping needs keys from {list(SCALE_CONFIGS)}, got {list(seeds)}"
+        )
+    per_scale = tuple(
+        (scale, _seed_list(values, f"{where}.{scale}")) for scale, values in seeds.items()
+    )
+    return Arm(name, family, overrides, scale_seeds=per_scale)
 
 
 def format_lr(lr: float) -> str:
