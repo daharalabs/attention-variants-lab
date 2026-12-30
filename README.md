@@ -22,7 +22,7 @@ Every major attention mechanism from 2017 to today, implemented from scratch in 
 
 ## How the families differ
 
-The five animations below send one token at a time through the real mixers and caches, and print the live tensor shapes. Sizes are for the 30M base model (6 query heads of size 64) in bfloat16.
+The five animations below send one token at a time through the real mixers and caches, and print the live tensor shapes. Sizes are for an illustration with 6 query heads of size 64 (`configs/base_30m.yaml`; the E1 base model has 8), in bfloat16.
 
 ### Softmax: the cache grows
 
@@ -84,11 +84,11 @@ v0.2.0: 21 token mixers and 11 positional schemes are implemented and tested on 
 
 ### E1 results (4M, 13M and 30M)
 
-**Read each number with its scale.** 4M and 13M are proxy scales, not the 30M base model: 3.8M and 12.8M non-embedding parameters, trained on a Mac (MPS), with three seeds for the top 10 arms at 4M, two for the other arms (one for `kda`) and one at 13M. The 30M check is the base model (30.4M non-embedding parameters in `mha`), one seed per arm on Modal GPUs. The tables, the tie rule and the caveats are in [`results/e1_proxy/SUMMARY.md`](results/e1_proxy/SUMMARY.md).
+**Read each number with its scale.** 4M and 13M are proxy scales, not the 30M base model: 3.8M and 12.8M non-embedding parameters, trained on a Mac (MPS), with three seeds at 4M for the 10 arms that led after seeds 0 and 1, two for the others (one for `kda`) and one at 13M. The 30M check is the base model (30.4M non-embedding parameters in `mha`), one seed per arm on Modal GPUs. The tables, the tie rule and the caveats are in [`results/e1_proxy/SUMMARY.md`](results/e1_proxy/SUMMARY.md).
 
 `gated_deltanet` has the lowest mean validation loss of the 28 arms at 4M (4.729), but its lead over `sliding_window` (4.803) and `streaming_sink` (4.815) is inside the tie threshold, twice the pooled seed standard deviation (0.096). It is also about 7% larger than `mha` and `sliding_window` in non-embedding parameters (4.09M against 3.80M at 4M, 13.77M against 12.83M at 13M), and it was the recurrent family's representative, so that family's LR was tuned on it.
 
-A secondary, **post-hoc** Welch test, chosen after seeing the data and not replacing the tie rule, gives `gated_deltanet` against `sliding_window` p = 0.006 and against `streaming_sink` p = 0.053 (uncorrected, three seeds each).
+A secondary, **post-hoc** Welch test, chosen after seeing the data and not replacing the tie rule, gives `gated_deltanet` against `sliding_window` p = 0.006 and against `streaming_sink` p = 0.053 (not below 0.05); both are uncorrected, with three seeds each.
 
 The 8 arms repeated at 13M keep a similar order (Spearman rho 0.929), but 13M has one seed and so no seed spread: its top four (4.306 to 4.382) lie within the 4M tie threshold, so their order is unresolved.
 
@@ -149,7 +149,7 @@ Registered with `attnlab.positional.registry.build_positional`.
 
 - **CSA** omits HCA (the paper's heavily compressed sibling), FP8 and FP4 storage, and the grouped output projection. It adds a DSA-style KL loss for its indexer, which the paper does not specify.
 - **DSA, NSA and MoBA** use reduced defaults scaled down to this lab's 1,024-token context (for example DSA `top_k=64`, where the paper uses 2048). The paper values stay available as arguments.
-- **No optimised kernels.** Every mixer is a readable reference implementation, built to show the numerics rather than to be fast. The equivalence tests against the `fla` GPU kernels are written but have not been run yet ([#29](https://github.com/sourav-dhar/attention-variants-lab/issues/29)).
+- **No optimised kernels.** Every mixer is a readable reference implementation, built to show the numerics rather than to be fast. The equivalence tests against the `fla` GPU kernels passed 9/9 on an H100 on 2026-12-26 ([#29](https://github.com/sourav-dhar/attention-variants-lab/issues/29)); they are skipped without a CUDA device.
 - **The full sweep at 30M** has not run. So far there are the [proxy-scale results and a one-seed 30M check of six arms](#e1-results-4m-13m-and-30m). The recall scorers (MQAR and passkey accuracy) exist and are tested on small models, and the training loop can train on synthetic MQAR; the benchmarks are planned.
 
 ## Quickstart

@@ -95,7 +95,7 @@ def softmax_frames(theme: Theme, cfg: FamilyConfig | None = None, steps: int = 1
             c,
             "softmax",
             "Softmax: the KV cache grows by one row per token",
-            "30M-model shapes: 6 query heads, head size 64, bfloat16. GQA has 2 KV heads, MQA 1.",
+            "Illustration: 6 query heads, head size 64, bfloat16. GQA has 2 KV heads, MQA 1.",
         )
         _token_strip(c, t)
         col_w, x0, gap = 232, 40, 12
