@@ -49,6 +49,13 @@ RETRIED = (
     "two 13M runs that failed once (`gated_deltanet` and `linear`, a macOS Metal compiler "
     "outage) were run again and finished."
 )
+# The commit of the third-seed runs, and what their result files cannot say: the failed first try
+# was not committed, as it never reached a training step.
+KNOWN_ADDED_COMMITS = {"4d8062b"}
+ADDED_RETRIED = (
+    " One seed-2 run (`mha_shaw`) was retried after a macOS Metal compiler outage stopped it "
+    "before its first training step."
+)
 SRC_SAME = " Training code under `src/` is unchanged across the result commits."
 SRC_DIFFERS = " Training code under `src/` differs between the result commits."
 SIZE_MARGIN = 0.10  # an arm this much larger or smaller than mha is named in the caveats
@@ -474,6 +481,8 @@ def render(plan: SweepPlan, directory: Path) -> str:
     if results.added_commits:
         added_commits = ", ".join(f"`{c}`" for c in sorted(results.added_commits))
         note += f" The runs of the seeds added afterwards record {added_commits}."
+        if results.added_commits == KNOWN_ADDED_COMMITS:
+            note += ADDED_RETRIED
     changed = src_changed(sorted(results.commits | results.added_commits))
     if changed is not None:
         note += SRC_DIFFERS if changed else SRC_SAME

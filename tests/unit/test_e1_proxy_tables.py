@@ -392,6 +392,19 @@ def test_the_no_failure_record_note_is_qualified_when_one_exists(
     assert "were run again and finished." in text
 
 
+def test_the_retried_seed_is_noted_for_the_known_third_seed_commit(
+    fake: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    results, arms_file = fake
+    _add_third_seed(arms_file, "mha")
+    third = _result("e1_proxy_s", "mha", CHOSEN["softmax"], 2, 2.4)
+    third["git_commit"] = "fedcba9876543210"
+    _save(results, third)
+    assert "retried" not in _render(fake)
+    monkeypatch.setattr(tables, "KNOWN_ADDED_COMMITS", {"fedcba9"})
+    assert "One seed-2 run (`mha_shaw`) was retried after a macOS Metal" in _render(fake)
+
+
 @pytest.mark.parametrize(
     ("changed", "sentence"),
     [(False, "is unchanged across"), (True, "differs between"), (None, None)],
