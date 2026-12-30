@@ -28,14 +28,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- E1 third seed and 30M check (#11): seed 2 at 4M for the top 10 arms (one run, `mha_shaw`, was
-  retried after a macOS Metal compiler outage), and six one-seed runs on the 30M base model on
-  Modal (`results/e1_confirm_30m/`: `mha`, `gqa`, `gated_attention`, `sliding_window`,
-  `streaming_sink` and `gated_deltanet`, at the 4M LR choice x 256/512). The summary now uses
-  three seeds for the top 10, adds a 30M section (the six span less than the 4M tie threshold,
-  so no order is established) and a post-hoc Welch t-test of the 4M leader against its tie
-  group, labelled as decided after seeing the data. These supersede the two-seed numbers in the
-  entry below.
+- E1 third seed and 30M check (#11): seed 2 at 4M for the 10 arms that led after seeds 0 and 1
+  (one run, `mha_shaw`, was retried after a macOS Metal compiler outage), and six one-seed runs on
+  the 30M base model on Modal (`results/e1_confirm_30m/`: `mha`, `gqa`, `gated_attention`,
+  `sliding_window`, `streaming_sink` and `gated_deltanet`, at the 4M LR choice x 256/512). The
+  summary now uses three seeds for those 10, adds a 30M section (the six span less than the 4M tie
+  threshold, so no order is established) and a post-hoc Welch t-test of the 4M leader against its
+  tie group, labelled as decided after seeing the data. These supersede the two-seed numbers in
+  the entry below.
 - E1 proxy results from that phase (#11): the result files under `results/e1_proxy_s/` (28 arms
   at 4M, and the LR sweep) and `results/e1_proxy_m/` (8 arms at 13M), and
   `results/e1_proxy/SUMMARY.md`, written from them by `scripts/e1_proxy_tables.py` (`--check`
