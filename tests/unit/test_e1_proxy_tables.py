@@ -9,6 +9,7 @@ from __future__ import annotations
 import importlib
 import json
 import math
+import statistics
 import subprocess
 import sys
 from collections.abc import Callable
@@ -249,6 +250,58 @@ def test_13m_table_ranks_both_scales(fake: tuple[Path, Path]) -> None:
 )
 def test_spearman(x: list[float], y: list[float], rho: float) -> None:
     assert tables.spearman(x, y) == pytest.approx(rho)
+
+
+# Example 1 of the Wikipedia article on Welch's t-test: t = -2.46, df = 25.0, p = 0.021 for
+# the first sample against the second.
+WELCH_A = (
+    27.5, 21.0, 19.0, 23.6, 17.0, 17.9, 16.9, 20.1, 21.9, 22.6, 23.1, 19.6, 19.0, 21.7, 21.4,
+)  # fmt: skip
+WELCH_B = (
+    27.1, 22.0, 20.8, 23.4, 23.4, 23.5, 25.8, 22.0, 24.8, 20.2, 21.9, 22.1, 22.9, 20.5, 24.4,
+)  # fmt: skip
+
+
+def test_welch_textbook_case() -> None:
+    test = tables.welch(WELCH_B, WELCH_A)
+    assert test.difference == pytest.approx(statistics.fmean(WELCH_A) - statistics.fmean(WELCH_B))
+    assert test.t == pytest.approx(-2.46, abs=0.005)
+    assert test.df == pytest.approx(25.0, abs=0.05)
+    assert test.p == pytest.approx(0.021, abs=0.0005)
+
+
+@pytest.mark.parametrize("t", [0.0, 0.5, 1.0, 4.0, 12.0, -3.0])
+def test_t_p_matches_the_closed_forms_at_one_and_two_degrees_of_freedom(t: float) -> None:
+    assert tables.t_two_sided_p(t, 1) == pytest.approx(1 - 2 / math.pi * math.atan(abs(t)))
+    assert tables.t_two_sided_p(t, 2) == pytest.approx(1 - abs(t) / math.sqrt(2 + t * t))
+
+
+@pytest.mark.parametrize(("t", "df"), [(2.228139, 10), (2.042272, 30), (3.182446, 3)])
+def test_t_p_matches_the_table_of_critical_values(t: float, df: float) -> None:
+    assert tables.t_two_sided_p(t, df) == pytest.approx(0.05, abs=1e-6)
+
+
+def test_welch_without_spread_or_seeds() -> None:
+    assert tables.welch((1.0, 1.0), (2.0, 2.0)) is None
+    with pytest.raises(ValueError, match="two or more"):
+        tables.welch((1.0,), (2.0, 3.0))
+
+
+def test_post_hoc_section_compares_the_leader_with_its_tie_group(
+    fake: tuple[Path, Path],
+) -> None:
+    results, _ = fake
+    assert "post-hoc" not in _render(fake)  # kda leads with one seed
+    for seed in (0, 1):
+        _save(results, _result("e1_proxy_s", "kda", CHOSEN["recurrent"], seed, 9.0))
+    text = _render(fake)  # mha 2.0, 2.2 leads; gqa 2.3, 2.3 is 0.2 behind, past 0.163
+    assert "post-hoc" not in text
+    _save(results, _result("e1_proxy_s", "gqa", CHOSEN["softmax"], 1, 2.1))
+    text = _render(fake)  # gqa 2.3, 2.1: mean 2.2, inside the threshold
+    title = "Secondary, post-hoc analysis: Welch's t-test (4M)"
+    # arm, seeds, std, difference, t = 0.1 / sqrt(0.01 + 0.01), df, p = 1 - t / sqrt(2 + t^2)
+    assert _section(text, title) == [["`gqa`", "2", "0.1414", "0.1000", "0.71", "2.00", "0.553"]]
+    assert "Decided after seeing the data. It does not replace the tie rule above" in text
 
 
 def test_pooled_std_and_tie_threshold(fake: tuple[Path, Path]) -> None:

@@ -250,6 +250,70 @@ def cross_group_ties(groups: Sequence[Sequence[ArmScore]], threshold: float) -> 
     return count
 
 
+def _beta_fraction(a: float, b: float, x: float) -> float:
+    """The continued fraction of the incomplete beta function, by the modified Lentz method."""
+    tiny = 1e-300
+    c = 1.0
+    d = 1.0 / max(1.0 - (a + b) * x / (a + 1.0), tiny)
+    h = d
+    for m in range(1, 300):
+        even = m * (b - m) * x / ((a + 2 * m - 1) * (a + 2 * m))
+        odd = -(a + m) * (a + b + m) * x / ((a + 2 * m) * (a + 2 * m + 1))
+        for term in (even, odd):
+            d = 1.0 + term * d
+            d = 1.0 / (d if abs(d) > tiny else tiny)
+            c = 1.0 + term / c
+            c = c if abs(c) > tiny else tiny
+            h *= c * d
+        if abs(c * d - 1.0) < 1e-15:
+            return h
+    raise ArithmeticError(f"incomplete beta did not converge at a={a}, b={b}, x={x}")
+
+
+def incomplete_beta(a: float, b: float, x: float) -> float:
+    """The regularized incomplete beta function I_x(a, b)."""
+    if not 0.0 <= x <= 1.0:
+        raise ValueError(f"x must be in [0, 1], not {x}")
+    if x in (0.0, 1.0):
+        return x
+    front = math.exp(
+        math.lgamma(a + b) - math.lgamma(a) - math.lgamma(b) + a * math.log(x) + b * math.log1p(-x)
+    )
+    # The fraction converges fast below the mean of the distribution; above it, use symmetry.
+    if x < (a + 1.0) / (a + b + 2.0):
+        return front * _beta_fraction(a, b, x) / a
+    return 1.0 - front * _beta_fraction(b, a, 1.0 - x) / b
+
+
+def t_two_sided_p(t: float, df: float) -> float:
+    """The probability that Student's t with ``df`` degrees of freedom is at least |t| from 0."""
+    return incomplete_beta(df / 2, 0.5, df / (df + t * t))
+
+
+@dataclass(frozen=True)
+class Welch:
+    """Welch's unequal-variance t-test of one sample against another."""
+
+    difference: float  # mean of the second minus mean of the first
+    t: float
+    df: float  # Welch-Satterthwaite
+    p: float  # two-sided
+
+
+def welch(first: Sequence[float], second: Sequence[float]) -> Welch | None:
+    """Welch's t-test; ``None`` if neither sample has any spread, so there is no t."""
+    if min(len(first), len(second)) < 2:
+        raise ValueError("Welch's test needs two or more values in each sample")
+    a = statistics.variance(first) / len(first)
+    b = statistics.variance(second) / len(second)
+    if a + b == 0:
+        return None
+    difference = statistics.fmean(second) - statistics.fmean(first)
+    t = difference / math.sqrt(a + b)
+    df = (a + b) ** 2 / (a * a / (len(first) - 1) + b * b / (len(second) - 1))
+    return Welch(difference, t, df, t_two_sided_p(t, df))
+
+
 def _ranks(values: Sequence[float]) -> list[float]:
     """1-based ranks, lowest first; equal values share the mean of their ranks."""
     ordered = sorted(values)
@@ -587,6 +651,52 @@ def _confirm_section(
     return lines
 
 
+def _welch_section(group: Sequence[ArmScore]) -> list[str]:
+    """Welch's test of the leader of the first tie group against the group's other arms.
+
+    Empty if the leader, or every other arm of the group, has a single seed.
+    """
+    leader, *others = group
+    compared = [s for s in others if len(s.losses) >= 2]
+    if len(leader.losses) < 2 or not compared:
+        return []
+    rows = []
+    for s in compared:
+        test = welch(leader.losses, s.losses)
+        numbers = (
+            ["n/a", "n/a", "n/a"]
+            if test is None
+            else [f"{test.t:.2f}", f"{test.df:.2f}", f"{test.p:.3f}"]
+        )
+        rows.append(
+            [
+                f"`{s.name}`",
+                str(len(s.losses)),
+                f"{statistics.stdev(s.losses):.4f}",
+                f"{s.mean - leader.mean:.4f}",
+                *numbers,
+            ]
+        )
+    header = ["Arm", "Seeds", "Seed std", "Mean difference", "Welch t", "df", "p (two-sided)"]
+    return [
+        "## Secondary, post-hoc analysis: Welch's t-test (4M)",
+        "",
+        "**Decided after seeing the data. It does not replace the tie rule above**, which charges "
+        "every arm the noise of the noisiest arms. Welch's t-test uses only the two compared "
+        f"arms' own seed spreads. Each row compares `{leader.name}` (rank 1: {len(leader.losses)} "
+        f"seeds, seed std {statistics.stdev(leader.losses):.4f}) with another arm of its tie "
+        "group that has two or more seeds; the difference is that arm's mean loss minus "
+        f"`{leader.name}`'s.",
+        "",
+        *_table(header, rows, "lrrrrrr"),
+        "",
+        "The p values are not corrected for making more than one comparison. With so few seeds "
+        "the test has little power, assumes normally distributed seed noise, and a small seed "
+        "spread can arise by chance. It also cannot account for how the LRs were tuned or for "
+        "differences in model size.",
+    ]
+
+
 def render(plan: SweepPlan, directory: Path) -> str:
     """The summary of the result files under ``directory``."""
     results = Results(directory)
@@ -745,6 +855,7 @@ def render(plan: SweepPlan, directory: Path) -> str:
         rows.append([str(number), span, ", ".join(f"`{s.name}`" for s in group)])
         first = last + 1
     lines += _table(["Group", "Ranks", "Arms"], rows, "rll")
+    post_hoc = _welch_section(groups[0])
 
     lines += [
         "",
@@ -782,6 +893,9 @@ def render(plan: SweepPlan, directory: Path) -> str:
 
     if confirm:
         lines += ["", *_confirm_section(confirm, ranked, proxy_m, threshold)]
+
+    if post_hoc:
+        lines += ["", *post_hoc]
 
     compared = [("4M", ranked, mha_s), ("13M", proxy_m, mha_m)]
     compared += [("30M", confirm, s) for s in confirm if s.name == "mha"]

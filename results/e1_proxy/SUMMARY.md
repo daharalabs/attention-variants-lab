@@ -116,6 +116,17 @@ Non-embedding parameters differ from `mha` for `gated_attention` (+6.9%), `gated
 
 Train tok/s is from reference kernels: the reference softmax for the softmax-based arms, the lab's pure-PyTorch kernels for the recurrent ones. It is not an efficiency claim. The runs landed on different GPU types, so speeds compare only within one type.
 
+## Secondary, post-hoc analysis: Welch's t-test (4M)
+
+**Decided after seeing the data. It does not replace the tie rule above**, which charges every arm the noise of the noisiest arms. Welch's t-test uses only the two compared arms' own seed spreads. Each row compares `gated_deltanet` (rank 1: 3 seeds, seed std 0.0026) with another arm of its tie group that has two or more seeds; the difference is that arm's mean loss minus `gated_deltanet`'s.
+
+| Arm | Seeds | Seed std | Mean difference | Welch t | df | p (two-sided) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `sliding_window` | 3 | 0.0117 | 0.0744 | 10.71 | 2.20 | 0.006 |
+| `streaming_sink` | 3 | 0.0361 | 0.0864 | 4.13 | 2.02 | 0.053 |
+
+The p values are not corrected for making more than one comparison. With so few seeds the test has little power, assumes normally distributed seed noise, and a small seed spread can arise by chance. It also cannot account for how the LRs were tuned or for differences in model size.
+
 ## Caveats
 
 - 4M and 13M are proxy scales. The 30M check is one seed of a few arms, so it confirms no order.
