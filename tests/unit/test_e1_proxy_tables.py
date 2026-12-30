@@ -474,11 +474,69 @@ def test_check_writes_nothing_and_fails_until_the_file_is_current(
     assert tables.main([*args, "--check"]) == 1
 
 
+# mha, gqa, linear: 4M means 2.1, 2.3, 3.0
+CONFIRM = {"mha": 1.30, "gqa": 1.20, "linear": 1.35}
+
+
+def _save_confirm(results: Path, arm: str, loss: float, lr: float | None = None) -> None:
+    family = ARMS[arm][0]
+    result = _result("e1_confirm_30m", arm, lr or CHOSEN[family] * 256 / 512, 0, loss)
+    result["git_commit"] = "abcdef0123456789"
+    result["metrics"]["device_name"] = "NVIDIA H100"
+    _save(results, result)
+
+
+def test_without_30m_results_there_is_no_30m_section(fake: tuple[Path, Path]) -> None:
+    text = _render(fake)
+    assert "30M confirmation" not in text
+    assert "Nothing here is confirmed at 30M." in text
+
+
+def test_30m_section_ranks_the_arms_and_states_the_range(fake: tuple[Path, Path]) -> None:
+    results, _ = fake
+    for arm, loss in CONFIRM.items():
+        _save_confirm(results, arm, loss)
+    path = results / "e1_confirm_30m" / "gqa_lr1e-3_seed0.json"  # 2e-3 x 256/512
+    _edit(path, lambda r: r["metrics"].update(num_non_embedding_params=2_100_000))  # +5%
+    text = _render(fake)
+    rows = _section(text, "30M confirmation")
+    # arm, 30M loss, rank, params, vs mha, 4M mean (seeds), 4M rank, 13M loss, 13M rank, GPU
+    assert [row[:10] for row in rows] == [
+        ["`gqa`", "1.2000", "1", "2.10M", "+5.0%", "2.3000 (2)", "2", "1.4000", "1", "H100"],
+        ["`mha`", "1.3000", "2", "2.00M", "+0.0%", "2.1000 (2)", "1", "1.5000", "2", "H100"],
+        ["`linear`", "1.3500", "3", "2.00M", "+0.0%", "3.0000 (2)", "3", "2.5000", "3", "H100"],
+    ]
+    assert "Spearman rho between the 4M and 30M ranks: **0.500**." in text
+    # threshold 2 * sqrt(0.02 / 3) = 0.1633, range 0.15
+    assert "The 30M losses span 1.200 to 1.350, a range of 0.150. That is within" in text
+    assert "**30M does not establish an order among them**" in text
+    assert "differ from `mha` for `gqa` (+5.0%)." in text
+    assert "The 30M runs record `abcdef0`." in text
+    assert "Nothing here is confirmed at 30M." not in text
+
+
+def test_30m_range_wider_than_the_threshold_is_said_so(fake: tuple[Path, Path]) -> None:
+    results, _ = fake
+    _save_confirm(results, "mha", 1.0)
+    _save_confirm(results, "gqa", 1.5)
+    text = _render(fake)
+    assert "a range of 0.500, more than the 4M tie threshold (0.163)" in text
+    assert "does not establish an order among them" not in text
+
+
+@pytest.mark.parametrize("lr", [CHOSEN["softmax"], CHOSEN["softmax"] * 256 / 384])
+def test_a_30m_run_at_another_lr_is_refused(fake: tuple[Path, Path], lr: float) -> None:
+    results, _ = fake
+    _save_confirm(results, "mha", 1.3, lr)
+    with pytest.raises(ValueError, match="4M LR choice x 256/512"):
+        _render(fake)
+
+
 def test_committed_results_are_valid_run_results() -> None:
     files = [
         path
-        for scale in ("s", "m")
-        for path in (ROOT / "results" / f"e1_proxy_{scale}").glob("*.json")
+        for experiment in ("e1_proxy_s", "e1_proxy_m", "e1_confirm_30m")
+        for path in (ROOT / "results" / experiment).glob("*.json")
         if path.name != "lr_choice.json"
     ]
     assert files

@@ -1,7 +1,8 @@
-"""Write ``results/e1_proxy/SUMMARY.md``: the tables of the E1 proxy sweep.
+"""Write ``results/e1_proxy/SUMMARY.md``: the tables of the E1 proxy sweep and its 30M check.
 
 Reads the result files under ``results/e1_proxy_s/`` and ``results/e1_proxy_m/`` (with their
-``lr_choice.json`` and any failure records under ``failed/``) and ``configs/e1_arms.yaml``. It
+``lr_choice.json`` and any failure records under ``failed/``), the 30M runs under
+``results/e1_confirm_30m/`` and ``configs/e1_arms.yaml``. It
 also asks git whether ``src/`` differs between the commits the results record. From the
 repository root::
 
@@ -17,6 +18,9 @@ two seeds everywhere, the root-mean-square of ``|a - b| / sqrt(2)``).
 The scale's own seeds are required. A seed an arm adds to them (``seeds`` in the arms file) is
 used once its result file exists; until then it is left out of the numbers, named in the
 caveats (with its failure record's reason, if there is one) and warned about on stderr.
+
+The 30M section holds whichever arms have a result file in ``results/e1_confirm_30m/`` (left
+out if there is none). Each of those runs must be seed 0 at its family's Proxy-S LR x 256/512.
 
 The sentence about ``src/`` is left out where git cannot resolve the result commits (a shallow
 clone, say), and ``--check`` then accepts a file that has it.
@@ -41,7 +45,7 @@ from run_sweep import ARMS_FILE, FAMILIES, Arm, SweepPlan, format_lr, load_plan
 
 ROOT = Path(__file__).resolve().parents[1]
 SUMMARY = Path("e1_proxy/SUMMARY.md")  # under the results directory
-EXPERIMENTS = {"s": "e1_proxy_s", "m": "e1_proxy_m"}
+EXPERIMENTS = {"s": "e1_proxy_s", "m": "e1_proxy_m", "30m": "e1_confirm_30m"}
 # The commits this sweep's runs record, and what the result files themselves cannot say about it.
 KNOWN_COMMITS = {"a758b1f", "c620333", "ec03722"}
 SWEEP_NOTE = " Between these commits only the LR grid, tests and docs changed."
@@ -61,6 +65,8 @@ SRC_DIFFERS = " Training code under `src/` differs between the result commits."
 SIZE_MARGIN = 0.10  # an arm this much larger or smaller than mha is named in the caveats
 REASON_CHARS = 160  # of a failure record's reason, in the summary
 M_LR_FACTOR = 256 / 384  # a Proxy-M LR is the Proxy-S choice times d_model S / d_model M
+CONFIRM_LR_FACTOR = 256 / 512  # the same rule for the 30M base model
+SIZE_NOTE_MARGIN = 0.01  # a 30M arm this much larger or smaller than mha gets a sentence
 
 
 @dataclass(frozen=True)
@@ -73,6 +79,7 @@ class ArmScore:
     params: int  # non-embedding
     tokens: int
     tokens_per_s: float  # mean over seeds
+    devices: tuple[str, ...] = ()  # the CUDA devices its runs record
 
     @property
     def mean(self) -> float:
@@ -93,6 +100,7 @@ class Results:
         self.directory = directory
         self.commits: set[str] = set()  # of the runs of the scales' own seeds
         self.added_commits: set[str] = set()  # of the runs of the seeds arms add to them
+        self.confirm_commits: set[str] = set()  # of the 30M runs
         self.absent: list[tuple[str, str]] = []  # (scale, run) of added seeds with no result
         self.started: list[str] = []
         self.finished: list[str] = []
@@ -103,7 +111,7 @@ class Results:
         return choice
 
     def failure_records(self) -> list[str]:
-        """The runs that have a failure record, at either scale."""
+        """The runs that have a failure record, at any scale."""
         return sorted(
             path.stem
             for experiment in EXPERIMENTS.values()
@@ -142,7 +150,10 @@ class Results:
             result["config"]["optim"]["lr"], lr
         ):
             raise ValueError(f"{path} does not hold the run its name says")
-        (self.added_commits if added else self.commits).add(result["git_commit"][:7])
+        commits = self.added_commits if added else self.commits
+        if scale == "30m":
+            commits = self.confirm_commits
+        commits.add(result["git_commit"][:7])
         self.started.append(result["started_at"][:10])
         self.finished.append(result["finished_at"][:10])
         return result
@@ -170,7 +181,18 @@ class Results:
             params,
             tokens,
             statistics.fmean(m["train_tokens_per_s"] for m in metrics),
+            tuple(sorted({m["device_name"] for m in metrics if m.get("device_name")})),
         )
+
+    def confirm_runs(self) -> list[tuple[str, str]]:
+        """``(arm, file name)`` of every 30M result file, in name order."""
+        found = []
+        for path in sorted((self.directory / EXPERIMENTS["30m"]).glob("*.json")):
+            match = re.fullmatch(r"(.+)_lr[^_]+_seed\d+", path.stem)
+            if match is None:
+                raise ValueError(f"{path} is not named like a run")
+            found.append((match[1], path.name))
+        return found
 
 
 # --- statistics -------------------------------------------------------------------------------
@@ -327,13 +349,15 @@ def _spread_rule(multi: Sequence[ArmScore]) -> tuple[str, str]:
     return rule, "arms with two or more seeds"
 
 
-def _seed_caveat(ranked: Sequence[ArmScore]) -> str:
+def _seed_caveat(ranked: Sequence[ArmScore], confirm: bool = False) -> str:
     """How many seeds stand behind the order."""
     counts = {len(s.losses) for s in ranked}
+    later = "13M and at 30M" if confirm else "13M"
+    orders = "13M and 30M orders" if confirm else "13M order"
     ask = "This repository asks for at least three seeds before a difference is claimed, so "
     if max(counts) <= 2:
         return (
-            f"- Two seeds per arm at 4M (one for `kda`) and one at 13M. {ask}read the order as "
+            f"- Two seeds per arm at 4M (one for `kda`) and one at {later}. {ask}read the order as "
             "provisional."
         )
     parts = []
@@ -343,8 +367,8 @@ def _seed_caveat(ranked: Sequence[ArmScore]) -> str:
         listed = n == max(counts) or len(names) <= 3
         parts.append(f"{_count(n)} for {', '.join(names) if listed else f'{len(names)} arms'}")
     return (
-        f"- Seeds at 4M: {'; '.join(parts)}. One at 13M. {ask}a difference that involves an arm "
-        "with fewer, and the 13M order, stay provisional."
+        f"- Seeds at 4M: {'; '.join(parts)}. One at {later}. {ask}a difference that involves an "
+        f"arm with fewer, and the {orders}, stay provisional."
     )
 
 
@@ -423,6 +447,146 @@ def _size_differences(scales: Sequence[tuple[str, Sequence[ArmScore], ArmScore]]
     return out
 
 
+def _confirm_scores(plan: SweepPlan, results: Results, choice: dict[str, Any]) -> list[ArmScore]:
+    """The 30M arms, best first; each must be seed 0 at the 4M choice x 256/512."""
+    scores = []
+    for name, file in results.confirm_runs():
+        arm = plan.arm(name)
+        lr = choice[arm.family]["lr"] * CONFIRM_LR_FACTOR
+        if file != results.path("30m", name, lr, 0).name:
+            raise ValueError(f"{file}: a 30M run is seed 0 at the 4M LR choice x 256/512")
+        scores.append(results.score("30m", arm, [0], lr))
+    return leaderboard(scores)
+
+
+def _and(names: Sequence[str]) -> str:
+    if len(names) < 2:
+        return "".join(names)
+    return f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+def _range_sentence(ranked: Sequence[ArmScore], threshold: float) -> str:
+    """How far apart the 30M losses are, and what one seed each can say about their order."""
+    low, high = ranked[0].mean, ranked[-1].mean
+    text = f"The 30M losses span {low:.3f} to {high:.3f}, a range of {high - low:.3f}"
+    if high - low < threshold:
+        return (
+            f"{text}. That is within the 4M tie threshold ({threshold:.3f}), and each arm has one "
+            "seed, so **30M does not establish an order among them**."
+        )
+    return (
+        f"{text}, more than the 4M tie threshold ({threshold:.3f}). Each arm has one seed, so the "
+        "order of arms closer than that threshold is not established."
+    )
+
+
+def _confirm_size_note(ranked: Sequence[ArmScore], mha: ArmScore) -> str:
+    """Which 30M arms differ in size from ``mha``, and whether the leaders are the largest."""
+    differ = [
+        f"`{s.name}` ({s.params / mha.params - 1:+.1%})"
+        for s in sorted(ranked, key=lambda s: s.name)
+        if abs(s.params / mha.params - 1) > SIZE_NOTE_MARGIN
+    ]
+    if not differ:
+        return ""
+    text = f"Non-embedding parameters differ from `mha` for {_and(differ)}."
+    largest = sorted(ranked, key=lambda s: -s.params)[:2]
+    if len(ranked) > 2 and {s.name for s in largest} == {s.name for s in ranked[:2]}:
+        leaders = _and([f"`{s.name}`" for s in ranked[:2]])
+        text += f" The two lowest 30M losses, {leaders}, are also the two largest models."
+    return text
+
+
+def _confirm_section(
+    ranked: Sequence[ArmScore],
+    board: Sequence[ArmScore],
+    proxy_m: Sequence[ArmScore],
+    threshold: float,
+) -> list[str]:
+    """The 30M runs beside the same arms at 4M and 13M. Ranks are among these arms only."""
+    names = {s.name for s in ranked}
+    by_name = {s.name: s for s in board}
+    mha = next((s for s in ranked if s.name == "mha"), None)
+    if mha is None:
+        raise ValueError("the 30M runs need an mha arm to compare sizes with")
+    means_s = [by_name[s.name].mean for s in ranked]
+    in_m = [s for s in proxy_m if s.name in names]
+    loss_m = {s.name: s.mean for s in in_m}
+    rank_m = dict(zip(loss_m, _ranks(list(loss_m.values())), strict=True))
+    place = {s.name: rank for rank, s in enumerate(board, start=1)}
+
+    rows = []
+    for s, rank, rank_s in zip(
+        ranked, _ranks([s.mean for s in ranked]), _ranks(means_s), strict=True
+    ):
+        in_13m = s.name in loss_m
+        rows.append(
+            [
+                f"`{s.name}`",
+                f"{s.mean:.4f}",
+                f"{rank:g}",
+                _millions(s.params),
+                f"{s.params / mha.params - 1:+.1%}",
+                f"{by_name[s.name].mean:.4f} ({len(by_name[s.name].losses)})",
+                f"{rank_s:g}",
+                f"{loss_m[s.name]:.4f}" if in_13m else "-",
+                f"{rank_m[s.name]:g}" if in_13m else "-",
+                ", ".join(d.removeprefix("NVIDIA ") for d in s.devices) or "-",
+                f"{s.tokens_per_s:,.0f}",
+            ]
+        )
+
+    rho = spearman(means_s, [s.mean for s in ranked])
+    places = [str(n) for n in sorted(place[s.name] for s in ranked)]
+    not_run = [
+        f"`{s.name}` (rank {place[s.name]})"
+        for s in board[: len(ranked) - 1]
+        if s.name not in names
+    ]
+    chosen = f"Their places on the 4M leaderboard above are {_and(places)}."
+    if not_run:
+        chosen += f" Not run at 30M, though placed above some of them: {_and(not_run)}."
+    lines = [
+        "## 30M confirmation",
+        "",
+        f"This check runs {len(ranked)} arms on the 30M base model (`configs/e1_base.yaml`: "
+        f"{mha.params / 1e6:.1f}M non-embedding parameters in `mha`, {mha.tokens / 1e6:.0f}M "
+        "tokens), one seed each (seed 0), on Modal GPUs. Each runs at its family's 4M LR x "
+        f"256/512. Ranks are among these {len(ranked)} arms only. {chosen}",
+        "",
+    ]
+    lines += _table(
+        [
+            "Arm",
+            "30M val loss",
+            "30M rank",
+            "Non-embedding params",
+            "vs `mha`",
+            "4M mean (seeds)",
+            "4M rank",
+            "13M loss",
+            "13M rank",
+            "GPU",
+            "Train tok/s",
+        ],
+        rows,
+        "lrrrrrrrrlr",
+    )
+    lines += ["", f"Spearman rho between the 4M and 30M ranks: **{rho:.3f}**."]
+    lines += ["", _range_sentence(ranked, threshold)]
+    size = _confirm_size_note(ranked, mha)
+    if size:
+        lines += ["", size]
+    speed = (
+        "Train tok/s is from reference kernels: the reference softmax for the softmax-based arms, "
+        "the lab's pure-PyTorch kernels for the recurrent ones. It is not an efficiency claim."
+    )
+    if len({s.devices for s in ranked}) > 1:
+        speed += " The runs landed on different GPU types, so speeds compare only within one type."
+    lines += ["", speed]
+    return lines
+
+
 def render(plan: SweepPlan, directory: Path) -> str:
     """The summary of the result files under ``directory``."""
     results = Results(directory)
@@ -456,6 +620,7 @@ def render(plan: SweepPlan, directory: Path) -> str:
             raise ValueError(f"{arm.name}: its 13M LR is not the Proxy-S choice x 256/384")
         required, added = split_seeds(plan, arm, "m")
         proxy_m.append(results.score("m", arm, required, entry["lr"], added))
+    confirm = _confirm_scores(plan, results, choice_s)
     if results.absent:
         names = ", ".join(run for _, run in results.absent)
         print(f"warning: no result yet, so left out: {names}", file=sys.stderr)
@@ -483,20 +648,35 @@ def render(plan: SweepPlan, directory: Path) -> str:
         note += f" The runs of the seeds added afterwards record {added_commits}."
         if results.added_commits == KNOWN_ADDED_COMMITS:
             note += ADDED_RETRIED
-    changed = src_changed(sorted(results.commits | results.added_commits))
+    if results.confirm_commits:
+        confirm_commits = ", ".join(f"`{c}`" for c in sorted(results.confirm_commits))
+        note += f" The 30M runs record {confirm_commits}."
+    changed = src_changed(sorted(results.commits | results.added_commits | results.confirm_commits))
     if changed is not None:
         note += SRC_DIFFERS if changed else SRC_SAME
 
-    lines = [
-        "# E1 proxy results (4M and 13M, Mac)",
-        "",
+    title = "# E1 proxy results (4M and 13M, Mac)"
+    sources = [
         "Generated by `scripts/e1_proxy_tables.py` from the result files in `results/e1_proxy_s/`",
         "and `results/e1_proxy_m/`. Do not edit by hand.",
+    ]
+    what = "the E1 proxy sweep"
+    scale_note = "Proxy scale, not the 30M base model."
+    if confirm:
+        title += " with a 30M check (Modal)"
+        sources[0] += ","
+        sources[1] = "`results/e1_proxy_m/` and `results/e1_confirm_30m/`. Do not edit by hand."
+        what += " and of its 30M check"
+        scale_note = "4M and 13M are proxy scales, not the 30M base model."
+    lines = [
+        title,
         "",
-        f"Results of the E1 proxy sweep. The result files record commits {commits}.{note} "
+        *sources,
+        "",
+        f"Results of {what}. The result files record commits {commits}.{note} "
         f"Runs from {min(results.started)} to {max(results.finished)} (UTC).",
         "",
-        "**Proxy scale, not the 30M base model.** Loss is the final validation loss; lower is "
+        f"**{scale_note}** Loss is the final validation loss; lower is "
         f"better. 4M: {mha_s.params / 1e6:.1f}M non-embedding parameters and "
         f"{mha_s.tokens / 1e6:.0f}M tokens. 13M: {mha_m.params / 1e6:.1f}M and "
         f"{mha_m.tokens / 1e6:.0f}M.",
@@ -571,7 +751,8 @@ def render(plan: SweepPlan, directory: Path) -> str:
         "## LR sweep (4M, seed 0)",
         "",
         "Validation loss of each family's representative at each grid LR. The whole family then "
-        "runs at the chosen LR; 13M uses that LR x 256/384 (the ratio of the two model widths).",
+        "runs at the chosen LR; 13M uses that LR x 256/384 (the ratio of the two model widths)"
+        + (" and 30M that LR x 256/512." if confirm else "."),
         "",
         *lr_table,
         "",
@@ -599,7 +780,12 @@ def render(plan: SweepPlan, directory: Path) -> str:
     lines += ["", f"Spearman rho between the 4M and 13M ranks: **{rho:.3f}**."]
     lines += ["", *_proxy_m_ties(proxy_m, threshold)]
 
-    sizes = _size_differences((("4M", ranked, mha_s), ("13M", proxy_m, mha_m)))
+    if confirm:
+        lines += ["", *_confirm_section(confirm, ranked, proxy_m, threshold)]
+
+    compared = [("4M", ranked, mha_s), ("13M", proxy_m, mha_m)]
+    compared += [("30M", confirm, s) for s in confirm if s.name == "mha"]
+    sizes = _size_differences(compared)
     mha_speeds = [
         float(results.run("s", "mha", lr, 0)["metrics"]["train_tokens_per_s"])
         for lr in plan.lr_grid
@@ -612,7 +798,10 @@ def render(plan: SweepPlan, directory: Path) -> str:
         "",
         "## Caveats",
         "",
-        "- Proxy scale. Nothing here is confirmed at 30M.",
+        "- 4M and 13M are proxy scales. The 30M check is one seed of a few arms, so it confirms "
+        "no order."
+        if confirm
+        else "- Proxy scale. Nothing here is confirmed at 30M.",
     ]
     if sizes:
         lines.append(
@@ -622,12 +811,14 @@ def render(plan: SweepPlan, directory: Path) -> str:
     lines += [
         f"- LRs were tuned per family on one representative ({reps}), at 4M and on one seed, so "
         "other arms may be off their optimum. The representatives' LRs were picked on the same "
-        "validation loss that is reported here, which can favour them.",
-        _seed_caveat(ranked)
+        "validation loss that is reported here, which can favour them."
+        + (" The 30M LRs are scaled from those choices, not swept." if confirm else ""),
+        _seed_caveat(ranked, bool(confirm))
         + (_selection_caveat(base_means, chosen, plan.seeds["s"]) if third_seeds_in else ""),
         "- The recurrent family runs with no positional signal (`nope`); its mixers accept no "
         "other.",
-        "- Speeds are Mac MPS with reference kernels, not efficiency claims. They also move with "
+        f"- {'4M and 13M speeds' if confirm else 'Speeds'} are Mac MPS with reference kernels, "
+        "not efficiency claims. They also move with "
         f"machine load: the `mha` runs of the LR sweep ranged from {min(mha_speeds):,.0f} to "
         f"{max(mha_speeds):,.0f} tok/s.",
     ]
