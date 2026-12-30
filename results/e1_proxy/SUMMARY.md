@@ -97,7 +97,7 @@ Tie groups at 13M, built as at 4M: `gated_deltanet`, `mha`, `gqa`, `sliding_wind
 
 ## 30M confirmation
 
-This check runs 6 arms on the 30M base model (`configs/e1_base.yaml`: 30.4M non-embedding parameters in `mha`, 100M tokens), one seed each (seed 0), on Modal GPUs. Each runs at its family's 4M LR x 256/512. Ranks are among these 6 arms only. Their places on the 4M leaderboard above are 1, 2, 3, 5, 6 and 9. Not run at 30M, though placed above some of them: `mha_param_matched` (rank 4).
+This check runs 6 arms on the 30M base model (`configs/e1_base.yaml`: 30.4M non-embedding parameters in `mha`, 100M tokens), one seed each (seed 0), on Modal GPUs. Each runs at its family's 4M LR x 256/512. Ranks are among these 6 arms only. Their places on the 4M leaderboard above are 1, 2, 3, 5, 6 and 9. Not run at 30M, though placed above some of them: `mha_param_matched` (rank 4), `mqa` (rank 7) and `topk` (rank 8).
 
 | Arm | 30M val loss | 30M rank | Non-embedding params | vs `mha` | 4M mean (seeds) | 4M rank | 13M loss | 13M rank | GPU | Train tok/s |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: |
@@ -118,7 +118,7 @@ Train tok/s is from reference kernels: the reference softmax for the softmax-bas
 
 ## Secondary, post-hoc analysis: Welch's t-test (4M)
 
-**Decided after seeing the data. It does not replace the tie rule above**, which charges every arm the noise of the noisiest arms. Welch's t-test uses only the two compared arms' own seed spreads. Each row compares `gated_deltanet` (rank 1: 3 seeds, seed std 0.0026) with another arm of its tie group that has two or more seeds; the difference is that arm's mean loss minus `gated_deltanet`'s.
+**Decided after seeing the data. It does not replace the tie rule above**, which charges every arm the same pooled noise, which the noisiest arms weigh on heavily. Welch's t-test uses only the two compared arms' own seed spreads. Each row compares `gated_deltanet` (rank 1: 3 seeds, seed std 0.0026) with another arm of its tie group that has two or more seeds; the difference is that arm's mean loss minus `gated_deltanet`'s.
 
 | Arm | Seeds | Seed std | Mean difference | Welch t | df | p (two-sided) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |

@@ -601,13 +601,11 @@ def _confirm_section(
         )
 
     rho = spearman(means_s, [s.mean for s in ranked])
-    places = [str(n) for n in sorted(place[s.name] for s in ranked)]
-    not_run = [
-        f"`{s.name}` (rank {place[s.name]})"
-        for s in board[: len(ranked) - 1]
-        if s.name not in names
+    places = sorted(place[s.name] for s in ranked)
+    not_run = [  # every arm the run ones leapfrog: all above the lowest-placed run arm
+        f"`{s.name}` (rank {place[s.name]})" for s in board[: places[-1]] if s.name not in names
     ]
-    chosen = f"Their places on the 4M leaderboard above are {_and(places)}."
+    chosen = f"Their places on the 4M leaderboard above are {_and([str(n) for n in places])}."
     if not_run:
         chosen += f" Not run at 30M, though placed above some of them: {_and(not_run)}."
     lines = [
@@ -682,7 +680,8 @@ def _welch_section(group: Sequence[ArmScore]) -> list[str]:
         "## Secondary, post-hoc analysis: Welch's t-test (4M)",
         "",
         "**Decided after seeing the data. It does not replace the tie rule above**, which charges "
-        "every arm the noise of the noisiest arms. Welch's t-test uses only the two compared "
+        "every arm the same pooled noise, which the noisiest arms weigh on heavily. Welch's t-test "
+        "uses only the two compared "
         f"arms' own seed spreads. Each row compares `{leader.name}` (rank 1: {len(leader.losses)} "
         f"seeds, seed std {statistics.stdev(leader.losses):.4f}) with another arm of its tie "
         "group that has two or more seeds; the difference is that arm's mean loss minus "

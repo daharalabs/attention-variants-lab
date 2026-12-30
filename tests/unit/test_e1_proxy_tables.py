@@ -568,6 +568,18 @@ def test_30m_section_ranks_the_arms_and_states_the_range(fake: tuple[Path, Path]
     assert "Nothing here is confirmed at 30M." not in text
 
 
+def test_30m_section_names_every_arm_not_run_above_the_lowest_run_one(
+    fake: tuple[Path, Path],
+) -> None:
+    results, _ = fake
+    # 4M places: kda 1, mha 2, gqa 3, linear 4. Two arms run, and gqa, below the top two, is not.
+    _save_confirm(results, "mha", 1.3)
+    _save_confirm(results, "linear", 1.35)
+    text = _render(fake)
+    assert "above are 2 and 4." in text
+    assert "though placed above some of them: `kda` (rank 1) and `gqa` (rank 3)." in text
+
+
 def test_30m_range_wider_than_the_threshold_is_said_so(fake: tuple[Path, Path]) -> None:
     results, _ = fake
     _save_confirm(results, "mha", 1.0)
