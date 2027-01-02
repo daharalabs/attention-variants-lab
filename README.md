@@ -177,3 +177,5 @@ make help         # list every target
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for branch naming, test tiers and how a new variant ships.
+
+Part of [Dahara AI Labs](https://daharalabs.com), an independent AI research lab. Read about [this project on the lab's site](https://daharalabs.com/work/attention-variants-lab/).
